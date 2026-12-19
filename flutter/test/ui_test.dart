@@ -128,7 +128,7 @@ void main() {
     await start(tester, DateTime(2026, 11, 4, 10));
     await tap(tester, find.text('Calendar'));
     await tap(tester, find.byType(FloatingActionButton));
-    await tap(tester, find.widgetWithText(FilterChip, 'Examen'));
+    await tap(tester, find.widgetWithText(FilterChip, 'Eveniment important'));
     expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Salvează')).onPressed, isNull);
     await tester.enterText(find.byType(TextField), ' 5 kyu ');
     await tester.pump();
@@ -139,7 +139,7 @@ void main() {
     expect(tester.widget<Material>(find.descendant(of: cell, matching: find.byType(Material))).color, examColor);
 
     await tap(tester, cell);
-    await tap(tester, find.text('Șterge stagiul sau examenul'));
+    await tap(tester, find.text('Șterge evenimentul'));
     expect(entry(4), isNull);
   });
 

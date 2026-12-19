@@ -68,7 +68,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               _LegendItem(presentColor, 'Am fost'),
               _LegendItem(absentColor, 'N-am fost'),
               _LegendItem(notHeldColor, 'Nu s-a ținut'),
-              _LegendItem(examColor, 'Examen'),
+              _LegendItem(examColor, 'Eveniment important'),
               _LegendItem(vacationColor, 'Vacanță'),
             ],
           ),

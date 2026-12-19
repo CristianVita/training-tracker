@@ -74,7 +74,7 @@ class DayDialog extends StatelessWidget {
         child: OutlinedButton(
           onPressed: () => showEventDialog(context, store, date, existing: title != null ? entry : null),
           child: Text(
-            title != null ? 'Editează stagiul sau examenul' : 'Adaugă stagiu sau examen',
+            title != null ? 'Editează evenimentul' : 'Adaugă eveniment',
             textAlign: TextAlign.center,
           ),
         ),
@@ -85,7 +85,7 @@ class DayDialog extends StatelessWidget {
             Navigator.pop(context);
             store.removeEvent(date);
           },
-          child: const Text('Șterge stagiul sau examenul'),
+          child: const Text('Șterge evenimentul'),
         ),
     ];
   }
@@ -148,8 +148,8 @@ class _EventDialogState extends State<EventDialog> {
               Wrap(
                 spacing: 8,
                 children: [
-                  chip('Stagiu', Kind.stage),
-                  chip('Examen', Kind.exam),
+                  chip('Eveniment', Kind.stage),
+                  chip('Eveniment important', Kind.exam),
                   if (isNew) chip('Vacanță', Kind.vacation),
                 ],
               ),
@@ -158,7 +158,7 @@ class _EventDialogState extends State<EventDialog> {
                   controller: _title,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
-                    labelText: 'Nume, de ex. Stagiu Perpelici',
+                    labelText: 'Nume, de ex. Stagiu',
                     border: OutlineInputBorder(),
                   ),
                 )

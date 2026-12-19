@@ -47,7 +47,7 @@ class AikidoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Antrenamente Aikido',
+      title: 'Antrenamente',
       debugShowCheckedModeBanner: false,
       theme: appTheme(Brightness.light),
       darkTheme: appTheme(Brightness.dark),
@@ -168,7 +168,7 @@ class _ShellState extends State<_Shell> {
       floatingActionButton: _tab == 2
           ? null
           : FloatingActionButton(
-              tooltip: 'Adaugă stagiu sau examen',
+              tooltip: 'Adaugă eveniment',
               onPressed: () => showEventDialog(context, store, LocalDate.fromDateTime(_now)),
               child: const Icon(Icons.add),
             ),

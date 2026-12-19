@@ -49,7 +49,7 @@ const _refreshAlarm = 1;
 const _questionAlarm = 3;
 const _conflictAlarm = 2;
 
-const _title = 'Antrenamente Aikido';
+const _title = 'Antrenamente';
 const _questionCategory = 'question';
 const _conflictCategory = 'conflict';
 
