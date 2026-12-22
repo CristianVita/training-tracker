@@ -7,7 +7,6 @@
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:phone/phone.dart';
@@ -111,25 +110,28 @@ Future<void> onNotificationAnswer(NotificationResponse response) async {
   IsolateNameServer.lookupPortByName(storeChangedPort)?.send(null);
 }
 
+/// What a ringing alarm runs, on Android; [args] holds its id. Found by name, so keep it here.
 @pragma('vm:entry-point')
-Future<void> onQuestionAlarm() async {
-  final reminders = PhoneReminders(await _background());
-  await reminders._showNext();
-  await reminders.schedule();
-}
-
-/// A question about today says "azi"; if it is still unanswered after midnight, it is re-posted
-/// with its date instead.
-@pragma('vm:entry-point')
-Future<void> onRefreshAlarm() async {
-  await PhoneReminders(await _background()).syncActive();
-}
-
-@pragma('vm:entry-point')
-Future<void> onConflictAlarm() async {
-  final reminders = PhoneReminders(await _background());
-  await reminders._checkConflicts();
-  await reminders.schedule();
+Future<void> onAlarm(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  try {
+    final reminders = PhoneReminders(await _background());
+    switch (int.parse(args.single)) {
+      case _questionAlarm:
+        await reminders._showNext();
+        await reminders.schedule();
+      case _conflictAlarm:
+        await reminders._checkConflicts();
+        await reminders.schedule();
+      // A question about today says "azi"; if it is still unanswered after midnight, it is
+      // re-posted with its date instead.
+      case _refreshAlarm:
+        await reminders.syncActive();
+    }
+  } finally {
+    await const Phone().alarmDone();
+  }
 }
 
 /// Events on [day], from the phone's calendars.
@@ -152,7 +154,6 @@ class PhoneReminders implements Reminders {
   Future<void> start() async {
     await _initializePlugin();
     if (Platform.isAndroid) {
-      await AndroidAlarmManager.initialize();
       await schedule();
       await _plugin
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -171,11 +172,11 @@ class PhoneReminders implements Reminders {
     // Arming the next alarm replaces one that is late, so what it had to show goes out now.
     final now = DateTime.now();
     if (missedQuestion(now, store.reminderTime, store.program.value, store.askedOn)) await _showNext();
-    await _arm(_questionAlarm, nextQuestionTime(now, store.reminderTime, store.program.value), onQuestionAlarm);
+    await _arm(_questionAlarm, nextQuestionTime(now, store.reminderTime, store.program.value));
     if (store.calendarCheck) {
-      await _arm(_conflictAlarm, nextConflictCheck(now, store.program.value), onConflictAlarm);
+      await _arm(_conflictAlarm, nextConflictCheck(now, store.program.value));
     } else {
-      await AndroidAlarmManager.cancel(_conflictAlarm);
+      await const Phone().cancelAlarm(_conflictAlarm);
     }
   }
 
@@ -193,14 +194,8 @@ class PhoneReminders implements Reminders {
   }
 
   // Re-arming an id replaces the previous alarm.
-  Future<void> _arm(int id, DateTime at, Function callback) => AndroidAlarmManager.oneShotAt(
-        at,
-        id,
-        callback,
-        allowWhileIdle: true,
-        wakeup: true,
-        rescheduleOnReboot: true,
-      );
+  Future<void> _arm(int id, DateTime at) =>
+      const Phone().setAlarm(id, at, library: 'package:antrenamente/reminder/reminders.dart', function: 'onAlarm');
 
   /// Asks the oldest open question, or clears the notification when nothing is due.
   Future<void> _showNext() async {
@@ -212,7 +207,7 @@ class PhoneReminders implements Reminders {
     final question = due.first;
     final today = LocalDate.fromDateTime(now);
     if (question.date == today) {
-      await _arm(_refreshAlarm, today.plusDays(1).atTime(const LocalTime(0, 1)), onRefreshAlarm);
+      await _arm(_refreshAlarm, today.plusDays(1).atTime(const LocalTime(0, 1)));
     }
     final text = question.text(today);
     await _plugin.show(

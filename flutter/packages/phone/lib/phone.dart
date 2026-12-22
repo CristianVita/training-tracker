@@ -10,7 +10,7 @@ class PhoneEvent {
 }
 
 /// Calls into the native code of this plugin. The calendar works on Android and iOS; the backup
-/// file methods only on Android.
+/// file and alarm methods only on Android.
 class Phone {
   static const _channel = MethodChannel('phone');
 
@@ -44,4 +44,19 @@ class Phone {
   Future<void> writeFile(String uri, String text) => _channel.invokeMethod('writeFile', {'uri': uri, 'text': text});
 
   Future<void> releaseFile(String uri) => _channel.invokeMethod('releaseFile', {'uri': uri});
+
+  /// Runs the top-level [function] of [library] around [at], also with the app closed and the
+  /// phone asleep. It gets the [id] as its only argument and must end with [alarmDone]. Replaces
+  /// the alarm with the same id.
+  Future<void> setAlarm(int id, DateTime at, {required String library, required String function}) =>
+      _channel.invokeMethod('setAlarm', {
+        'id': id,
+        'at': at.millisecondsSinceEpoch,
+        'library': library,
+        'function': function,
+      });
+
+  Future<void> cancelAlarm(int id) => _channel.invokeMethod('cancelAlarm', {'id': id});
+
+  Future<void> alarmDone() => _channel.invokeMethod('alarmDone');
 }

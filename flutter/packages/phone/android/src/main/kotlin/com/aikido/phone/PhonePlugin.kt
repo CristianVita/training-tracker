@@ -23,7 +23,7 @@ private const val PERMISSION_REQUEST = 4201
 private const val CREATE_REQUEST = 4202
 private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-/** Calendar reading and the automatic backup file, ported from the Kotlin app. */
+/** Calendar reading and the automatic backup file, ported from the Kotlin app, and the alarms. */
 class PhonePlugin :
     FlutterPlugin,
     MethodCallHandler,
@@ -35,6 +35,9 @@ class PhonePlugin :
     private var activity: ActivityPluginBinding? = null
     private var permissionResult: Result? = null
     private var createResult: Result? = null
+
+    /** Set by [AlarmReceiver] on the engine it starts. */
+    internal var onAlarmDone: (() -> Unit)? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -85,6 +88,24 @@ class PhonePlugin :
                         )
                     }
                     result.success(null)
+                }
+                "setAlarm" -> {
+                    Alarms.set(
+                        context,
+                        call.argument<Int>("id")!!,
+                        call.argument<Number>("at")!!.toLong(),
+                        call.argument("library")!!,
+                        call.argument("function")!!,
+                    )
+                    result.success(null)
+                }
+                "cancelAlarm" -> {
+                    Alarms.cancel(context, call.argument<Int>("id")!!)
+                    result.success(null)
+                }
+                "alarmDone" -> {
+                    result.success(null)
+                    onAlarmDone?.invoke()
                 }
                 else -> result.notImplemented()
             }
