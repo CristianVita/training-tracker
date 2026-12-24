@@ -69,6 +69,9 @@ fun AikidoApp(resumedAt: Long) {
         // Re-read the clock when returning to the app or switching tabs (e.g. after changing the time).
         val now = remember(resumedAt, tab) { LocalDateTime.now() }
         val today = now.toLocalDate()
+        val goingOn by store.goingOn.collectAsState()
+        // The same question as in the calendar notification, so it can be answered here too.
+        val conflict = remember(now, entries, goingOn) { Reminders.conflictPrompt(context) }
         var newEventDate by remember { mutableStateOf<LocalDate?>(null) }
 
         val answer: (LocalDate, Status?) -> Unit = { date, status ->
@@ -112,7 +115,17 @@ fun AikidoApp(resumedAt: Long) {
         ) { padding ->
             val modifier = Modifier.padding(padding)
             when (tab) {
-                Tab.Home -> HomeScreen(entries, store.trackingStart, now, store.reminderTime, backup.failed, answer, modifier)
+                Tab.Home -> HomeScreen(
+                    entries = entries,
+                    trackingStart = store.trackingStart,
+                    now = now,
+                    questionTime = store.reminderTime,
+                    backupFailed = backup.failed,
+                    onAnswer = answer,
+                    conflict = conflict,
+                    onGoing = { Reminders.going(context, today) },
+                    modifier = modifier,
+                )
                 Tab.Calendar -> CalendarScreen(
                     entries = entries,
                     trackingStart = store.trackingStart,

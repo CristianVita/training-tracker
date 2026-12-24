@@ -42,6 +42,8 @@ fun HomeScreen(
     questionTime: LocalTime,
     backupFailed: Boolean,
     onAnswer: (LocalDate, Status?) -> Unit,
+    conflict: String?,
+    onGoing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val today = now.toLocalDate()
@@ -62,6 +64,10 @@ fun HomeScreen(
 
         if (backupFailed) {
             Text("Copia automată nu s-a salvat. Verifică în Setări.", color = AbsentColor)
+        }
+
+        if (conflict != null) {
+            ConflictCard(conflict, onGoing, onSkip = { onAnswer(today, Status.ABSENT) })
         }
 
         due.forEach { question -> QuestionCard(question, today, onAnswer) }
@@ -132,6 +138,27 @@ private fun QuestionCard(
                 onClick = { onAnswer(question.date, Status.NOT_HELD) },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) { Text("Nu s-a ținut") }
+        }
+    }
+}
+
+@Composable
+private fun ConflictCard(text: String, onGoing: () -> Unit, onSkip: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(text, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onGoing,
+                    colors = ButtonDefaults.buttonColors(containerColor = PresentColor, contentColor = Color.White),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Merg") }
+                Button(
+                    onClick = onSkip,
+                    colors = ButtonDefaults.buttonColors(containerColor = AbsentColor, contentColor = Color.White),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Nu merg") }
+            }
         }
     }
 }

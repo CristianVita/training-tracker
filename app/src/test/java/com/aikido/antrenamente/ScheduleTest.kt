@@ -12,6 +12,7 @@ import com.aikido.antrenamente.domain.trainingCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalTime
@@ -280,5 +281,19 @@ class ScheduleTest {
     @Test(expected = Exception::class)
     fun malformedBackupIsRejected() {
         BackupCodec.decode("""{"trackingStart":"2026-11-03","entries":[{"date":"nope"}]}""")
+    }
+
+    @Test
+    fun conflictPromptStaysUntilAnsweredOrTrainingStarts() {
+        val events = listOf(CalendarEvent("Film", wed.atTime(20, 0), wed.atTime(22, 0)))
+        val prompt = { entries: List<Entry>, going: LocalDate?, hour: Int ->
+            Schedule.conflictPrompt(entries, events, going, wed.atTime(hour, 0))
+        }
+        assertEquals("Ai „Film” la 20:00. Mai mergi la antrenament azi?", prompt(emptyList(), null, 19))
+        assertEquals(prompt(emptyList(), null, 19), prompt(emptyList(), mon, 9))
+        assertNull(prompt(emptyList(), wed, 19))
+        assertNull(prompt(listOf(answered(wed)), null, 19))
+        assertNull(prompt(emptyList(), null, 20))
+        assertNull(Schedule.conflictPrompt(emptyList(), emptyList(), null, wed.atTime(19, 0)))
     }
 }

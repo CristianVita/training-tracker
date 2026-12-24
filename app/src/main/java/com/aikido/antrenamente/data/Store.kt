@@ -29,6 +29,16 @@ class Store private constructor(private val context: Context) :
     private val _backupStatus by lazy { MutableStateFlow(readBackupStatus()) }
     val backupStatus: StateFlow<BackupStatus> get() = _backupStatus
 
+    private val _goingOn by lazy { MutableStateFlow(meta(KEY_GOING_ON)?.let(LocalDate::parse)) }
+
+    /** The last day the user said they still go to training despite a calendar event. */
+    val goingOn: StateFlow<LocalDate?> get() = _goingOn
+
+    fun setGoingOn(date: LocalDate) {
+        setMeta(KEY_GOING_ON, date.toString())
+        _goingOn.value = date
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE entries (date TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT, title TEXT)",
@@ -240,6 +250,7 @@ class Store private constructor(private val context: Context) :
         private const val KEY_BACKUP_LAST = "backup_last"
         private const val KEY_BACKUP_FAILED = "backup_failed"
         private const val KEY_CALENDAR_CHECK = "calendar_check"
+        private const val KEY_GOING_ON = "going_on"
         private val DEFAULT_REMINDER_TIME: LocalTime = LocalTime.of(21, 0)
 
         @Volatile

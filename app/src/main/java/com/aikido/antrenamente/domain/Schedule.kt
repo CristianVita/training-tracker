@@ -75,6 +75,24 @@ object Schedule {
     fun checksCalendar(entries: List<Entry>, day: LocalDate): Boolean =
         isTrainingDay(day) && entries.none { it.date == day }
 
+    /**
+     * The "do you still go?" question, while it can still be answered: before today's training
+     * starts, on a day with nothing recorded, unless [going] says the user already said yes today.
+     * [events] are today's calendar events.
+     */
+    fun conflictPrompt(
+        entries: List<Entry>,
+        events: List<CalendarEvent>,
+        going: LocalDate?,
+        now: LocalDateTime,
+    ): String? {
+        val today = now.toLocalDate()
+        if (!now.toLocalTime().isBefore(TRAINING_START) || going == today) return null
+        if (!checksCalendar(entries, today)) return null
+        val conflicts = conflicts(events, today)
+        return if (conflicts.isEmpty()) null else conflictQuestion(conflicts, today)
+    }
+
     /** Events that overlap [day]'s training, earliest first. */
     fun conflicts(events: List<CalendarEvent>, day: LocalDate): List<CalendarEvent> {
         val start = day.atTime(TRAINING_START)

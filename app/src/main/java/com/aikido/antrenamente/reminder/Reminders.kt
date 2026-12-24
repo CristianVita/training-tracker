@@ -86,17 +86,26 @@ object Reminders {
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toInstant().toEpochMilli(), conflictAlarm(context))
     }
 
+    /** The calendar clash to ask about right now, if any. Shown in the notification and in the app. */
+    fun conflictPrompt(context: Context): String? {
+        val store = Store.get(context)
+        if (!store.calendarCheck) return null
+        val now = LocalDateTime.now()
+        val events = DeviceCalendar.events(context, now.toLocalDate())
+        return Schedule.conflictPrompt(store.entries.value, events, store.goingOn.value, now)
+    }
+
+    /** "Merg" records no answer: the usual question still comes after training. */
+    fun going(context: Context, date: LocalDate) {
+        Store.get(context).setGoingOn(date)
+        NotificationManagerCompat.from(context).cancel(CONFLICT_NOTIFICATION_ID)
+    }
+
     /** Asks whether the user still goes to today's training when the calendar has a clashing event. */
     internal fun checkConflicts(context: Context) {
-        val store = Store.get(context)
-        val now = LocalDateTime.now()
-        val today = now.toLocalDate()
-        // A late alarm is useless once training has started.
-        if (!store.calendarCheck || !now.toLocalTime().isBefore(Schedule.TRAINING_START)) return
-        if (!Schedule.checksCalendar(store.entries.value, today)) return
-        val conflicts = Schedule.conflicts(DeviceCalendar.events(context, today), today)
-        if (conflicts.isEmpty()) return
-        val text = Schedule.conflictQuestion(conflicts, today)
+        // A late alarm is useless once training has started; the prompt is null then.
+        val text = conflictPrompt(context) ?: return
+        val today = LocalDate.now()
         notify(context, CONFLICT_NOTIFICATION_ID) {
             setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -197,8 +206,8 @@ object Reminders {
         val date = intent.getStringExtra(EXTRA_DATE)?.let(LocalDate::parse) ?: return
         val status = intent.getStringExtra(EXTRA_STATUS)?.let(Status::valueOf)
         if (intent.getBooleanExtra(EXTRA_CONFLICT, false)) {
-            // "Merg" records nothing: the usual question still comes after training.
-            if (status != null) Store.get(context).setStatus(date, status)
+            if (status == null) return going(context, date)
+            Store.get(context).setStatus(date, status)
             NotificationManagerCompat.from(context).cancel(CONFLICT_NOTIFICATION_ID)
             syncActive(context)
             return
