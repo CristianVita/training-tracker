@@ -30,6 +30,69 @@ class Entry {
   String toString() => 'Entry($date, $kind, $status, $title)';
 }
 
+/// One sport, with its own program and history.
+class Activity {
+  /// What a new install, the history before there were several, and the Kotlin app's copies are called.
+  static const defaultName = 'Aikido';
+
+  final int id;
+  final String name;
+
+  /// Trainings before this day are never asked about.
+  final LocalDate trackingStart;
+  final Program program;
+
+  /// One per day, oldest first.
+  final List<Entry> entries;
+
+  /// The last day whose "are you still going?" got an answer. Not part of the backup.
+  final LocalDate? conflictAnsweredOn;
+
+  const Activity({
+    required this.id,
+    required this.name,
+    required this.trackingStart,
+    this.program = Program.standard,
+    this.entries = const [],
+    this.conflictAnsweredOn,
+  });
+
+  /// Archived activities keep their history, but nothing is asked about them.
+  bool get archived => program.isPaused;
+
+  /// The first day there is anything to show or count for.
+  LocalDate get since {
+    var first = trackingStart;
+    for (final e in entries) {
+      if (e.date.isBefore(first)) first = e.date;
+    }
+    return first;
+  }
+
+  Entry? entryOn(LocalDate date) {
+    for (final e in entries) {
+      if (e.date == date) return e;
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Activity &&
+      other.id == id &&
+      other.name == name &&
+      other.trackingStart == trackingStart &&
+      other.program == program &&
+      other.entries.length == entries.length &&
+      Iterable<int>.generate(entries.length).every((i) => other.entries[i] == entries[i]);
+
+  @override
+  int get hashCode => Object.hash(id, name, trackingStart, program, Object.hashAll(entries));
+
+  @override
+  String toString() => 'Activity($id, $name, $trackingStart, $program, $entries)';
+}
+
 class Question {
   final LocalDate date;
   final Kind kind;
@@ -37,8 +100,13 @@ class Question {
 
   const Question(this.date, this.kind, this.title);
 
-  String text(LocalDate today) {
-    final what = title != null ? 'la „$title”' : 'la antrenament';
+  /// [sport] names it when there are several.
+  String text(LocalDate today, {String? sport}) {
+    final what = title == null
+        ? 'la ${sport ?? 'antrenament'}'
+        : sport == null
+            ? 'la „$title”'
+            : 'la „$title” ($sport)';
     return date == today ? 'Ai fost azi $what?' : 'Ai fost $what ${formatDay(date)}?';
   }
 
@@ -84,11 +152,10 @@ abstract final class Schedule {
   static LocalTime conflictCheckTime(Slot slot) =>
       slot.start.hour == 0 ? const LocalTime(0, 0) : slot.start.minusHours(1);
 
-  /// When [day] can be asked about: at [reminderTime], or when its training ends if that is later.
-  static LocalTime questionTimeOn(LocalDate day, LocalTime reminderTime, Program program) {
-    final end = program.slotOn(day)?.end;
-    return end != null && reminderTime.isBefore(end) ? end : reminderTime;
-  }
+  /// When [day] can be asked about: when its training ends, or at [reminderTime] on a day without
+  /// one (a stage or exam). Days left unanswered are asked again at [reminderTime].
+  static LocalTime questionTimeOn(LocalDate day, LocalTime reminderTime, Program program) =>
+      program.slotOn(day)?.end ?? reminderTime;
 
   /// Only a plain training day with nothing recorded yet is checked: a vacation, an answer or a
   /// stage/exam (whose hours aren't known) all skip it.
@@ -110,17 +177,18 @@ abstract final class Schedule {
     List<CalendarEvent> events,
     DateTime now,
     Program program,
-    LocalDate? answeredOn,
-  ) {
+    LocalDate? answeredOn, {
+    String? sport,
+  }) {
     final today = LocalDate.fromDateTime(now);
     final slot = program.slotOn(today);
     if (answeredOn == today || slot == null || !LocalTime.fromDateTime(now).isBefore(slot.start)) return null;
     if (!checksCalendar(entries, today, program)) return null;
     final found = conflicts(events, today, slot);
-    return found.isEmpty ? null : conflictQuestion(found, today);
+    return found.isEmpty ? null : conflictQuestion(found, today, sport: sport);
   }
 
-  static String conflictQuestion(List<CalendarEvent> conflicts, LocalDate day) {
+  static String conflictQuestion(List<CalendarEvent> conflicts, LocalDate day, {String? sport}) {
     final first = conflicts.first;
     final time = LocalDate.fromDateTime(first.start) == day ? ' la ${formatTime(first.start)}' : '';
     final n = conflicts.length - 1;
@@ -129,7 +197,7 @@ abstract final class Schedule {
       1 => ' și încă un eveniment',
       _ => ' și încă $n evenimente',
     };
-    return 'Ai „${first.title}”$time$others. Mai mergi la antrenament azi?';
+    return 'Ai „${first.title}”$time$others. Mai mergi la ${sport ?? 'antrenament'} azi?';
   }
 
   /// Everything still unanswered up to and including [today], oldest first: planned events, plus
@@ -168,22 +236,26 @@ abstract final class Schedule {
       entries.where((e) => e.kind != Kind.training && e.kind != Kind.vacation && e.date.isAfter(today)).toList()
         ..sort((a, b) => a.date.compareTo(b.date));
 
-  /// The next regular training after [today], skipping days already marked as not held (vacation included).
-  static LocalDate nextTraining(List<Entry> entries, LocalDate today, Program program) {
+  /// The next regular training after [today], skipping days already marked as not held (vacation
+  /// included). Null once the program ends in a pause.
+  static LocalDate? nextTraining(List<Entry> entries, LocalDate today, Program program) {
     final byDate = {for (final e in entries) e.date: e};
+    final last = program.periods.last.from;
     var day = today.plusDays(1);
     while (!program.isTrainingDay(day) || byDate[day]?.status == Status.notHeld) {
+      if (program.isPaused && last != null && !day.isBefore(last)) return null;
       day = day.plusDays(1);
     }
     return day;
   }
 
   /// Statistics for [from]..[to] inclusive. A day is a session when it is a regular training day or
-  /// has a stage, exam or answer, unless it was not held. Days before the first recorded day are
-  /// left out, since there is no data for them.
-  static Stats stats(List<Entry> entries, LocalDate from, LocalDate to, Program program) {
+  /// has a stage, exam or answer, unless it was not held. Days before the first recorded day (or
+  /// [since], if that is earlier) are left out, since there is no data for them.
+  static Stats stats(List<Entry> entries, LocalDate from, LocalDate to, Program program, {LocalDate? since}) {
     final byDate = {for (final e in entries) e.date: e};
-    final firstKnown = entries.isEmpty ? from : entries.map((e) => e.date).reduce((a, b) => a.isBefore(b) ? a : b);
+    final known = [...entries.map((e) => e.date), ?since];
+    final firstKnown = known.isEmpty ? from : known.reduce((a, b) => a.isBefore(b) ? a : b);
     var present = 0;
     var absent = 0;
     var scheduled = 0;
@@ -197,9 +269,14 @@ abstract final class Schedule {
     return Stats(present, absent, scheduled);
   }
 
-  static Stats monthStats(List<Entry> entries, YearMonth month, Program program) =>
-      stats(entries, month.atDay(1), month.atEndOfMonth(), program);
+  static Stats monthStats(List<Entry> entries, YearMonth month, Program program, {LocalDate? since}) =>
+      stats(entries, month.atDay(1), month.atEndOfMonth(), program, since: since);
 
-  static Stats yearStats(List<Entry> entries, int year, Program program) =>
-      stats(entries, LocalDate(year, 1, 1), LocalDate(year, 12, 31), program);
+  static Stats yearStats(List<Entry> entries, int year, Program program, {LocalDate? since}) =>
+      stats(entries, LocalDate(year, 1, 1), LocalDate(year, 12, 31), program, since: since);
+
+  /// [due] for one activity; nothing for an archived one.
+  static List<Question> dueFor(Activity activity, DateTime now, LocalTime reminderTime) => activity.archived
+      ? const []
+      : due(activity.entries, activity.trackingStart, now, reminderTime, activity.program);
 }

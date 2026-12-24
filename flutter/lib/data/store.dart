@@ -1,5 +1,5 @@
-// Port of the Kotlin app's data/Store.kt: same database schema (tables `entries` and `meta`), same
-// stored values, same rules for what each change does to the rows.
+// Port of the Kotlin app's data/Store.kt: same stored values and rules for what each change does to
+// the rows. Version 2 of the database keeps them per activity.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -18,34 +18,31 @@ class BackupStatus {
   const BackupStatus(this.uri, this.lastSuccess, this.failed);
 }
 
-/// Single store shared by the whole app. [entries], [program] and [backupStatus] notify listeners on
-/// every change, so the UI redraws as soon as an answer is saved.
+/// Single store shared by the whole app. [activities] and [backupStatus] notify listeners on every
+/// change, so the UI redraws as soon as an answer is saved.
 ///
 /// Meta values are cached in memory, so the settings read synchronously; every write is async.
 class Store {
-  static const _keyTrackingStart = 'tracking_start';
   static const _keyReminderTime = 'reminder_time';
   static const _keyBackupUri = 'backup_uri';
   static const _keyBackupLast = 'backup_last';
   static const _keyBackupFailed = 'backup_failed';
   static const _keyCalendarCheck = 'calendar_check';
-  static const _keyProgram = 'program';
-  static const _keyAskedOn = 'asked_on';
-  static const _keyConflictAnswered = 'conflict_answered_on';
+  static const _keyAskedAt = 'asked_at';
+  static const _keyCheckedAt = 'conflict_checked_at';
   static const defaultReminderTime = LocalTime(21, 0);
 
   final Database _db;
   final Map<String, String> _meta;
-  final ValueNotifier<List<Entry>> entries;
-  final ValueNotifier<BackupStatus> backupStatus;
-  final ValueNotifier<Program> program;
 
-  Store._(this._db, this._meta, List<Entry> initial)
-      : entries = ValueNotifier(initial),
-        backupStatus = ValueNotifier(const BackupStatus(null, null, false)),
-        program = ValueNotifier(_readProgram(_meta)) {
+  /// In the order they were added.
+  final ValueNotifier<List<Activity>> activities;
+  final ValueNotifier<BackupStatus> backupStatus;
+
+  Store._(this._db, this._meta, List<Activity> initial)
+      : activities = ValueNotifier(initial),
+        backupStatus = ValueNotifier(const BackupStatus(null, null, false)) {
     backupStatus.value = _readBackupStatus();
-    _readConflictAnswered();
   }
 
   static Future<Store>? _instance;
@@ -54,7 +51,8 @@ class Store {
   /// history that begins on [today], so nobody is asked about days before they installed the app.
   static String seed(String bundled, LocalDate today) {
     final history = BackupCodec.decode(bundled);
-    return history.entries.isEmpty ? BackupCodec.encode(Backup(today, const [])) : bundled;
+    final empty = history.activities.every((a) => a.entries.isEmpty);
+    return empty ? BackupCodec.encode(Backup.single(today, const [])) : bundled;
   }
 
   /// The app's store, in `aikido.db`, filled from [seed] the first time.
@@ -77,20 +75,59 @@ class Store {
     final db = await (factory ?? databaseFactory).openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
         onCreate: (db, version) async {
-          await db.execute(
-            'CREATE TABLE entries (date TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT, title TEXT)',
-          );
+          await _createActivities(db);
+          await _createEntries(db);
           await db.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
           await _writeBackup(db, BackupCodec.decode(await loadHistory()));
         },
+        onUpgrade: (db, from, to) => _addActivities(db),
       ),
     );
-    return Store._(db, await _readMeta(db), await _readEntries(db));
+    return Store._(db, await _readMeta(db), await _readActivities(db));
   }
 
-  static Future<Map<String, String>> _readMeta(Database db) async => {
+  static Future<void> _createActivities(DatabaseExecutor db) => db.execute(
+        // AUTOINCREMENT, so a new activity never gets the notifications of a deleted one.
+        'CREATE TABLE activities (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, '
+        'tracking_start TEXT NOT NULL, program TEXT, conflict_answered_on TEXT)',
+      );
+
+  static Future<void> _createEntries(DatabaseExecutor db) => db.execute(
+        'CREATE TABLE entries (activity INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL, '
+        'status TEXT, title TEXT, PRIMARY KEY (activity, date))',
+      );
+
+  /// From version 1, which had a single history: it becomes the first activity. Runs in the
+  /// transaction of the upgrade, so it happens entirely or not at all.
+  static Future<void> _addActivities(DatabaseExecutor db) async {
+    final meta = await _readMeta(db);
+    await _createActivities(db);
+    await db.insert('activities', {
+      'id': 1,
+      'name': Activity.defaultName,
+      'tracking_start': meta['tracking_start']!,
+      'program': meta['program'],
+      'conflict_answered_on': meta['conflict_answered_on'],
+    });
+    await db.execute('ALTER TABLE entries RENAME TO entries_1');
+    await _createEntries(db);
+    await db.execute(
+      'INSERT INTO entries (activity, date, kind, status, title) SELECT 1, date, kind, status, title FROM entries_1',
+    );
+    await db.execute('DROP TABLE entries_1');
+    final askedOn = meta['asked_on'];
+    if (askedOn != null) {
+      // Only the day was kept: its question went out, whatever the hour.
+      final at = LocalDate.parse(askedOn).atTime(const LocalTime(23, 59));
+      await db.insert('meta', {'key': _keyAskedAt, 'value': at.toIso8601String()});
+    }
+    await db.delete('meta',
+        where: 'key IN (?, ?, ?, ?)', whereArgs: ['tracking_start', 'program', 'conflict_answered_on', 'asked_on']);
+  }
+
+  static Future<Map<String, String>> _readMeta(DatabaseExecutor db) async => {
         for (final row in await db.query('meta')) row['key'] as String: row['value'] as String,
       };
 
@@ -98,17 +135,23 @@ class Store {
 
   /// Reads the database again, after another isolate (a notification button, an alarm) changed it.
   Future<void> reload() async {
+    final meta = await _readMeta(_db);
     _meta
       ..clear()
-      ..addAll(await _readMeta(_db));
-    program.value = _readProgram(_meta);
-    _readConflictAnswered();
+      ..addAll(meta);
     await _refresh();
     backupStatus.value = _readBackupStatus();
   }
 
-  LocalDate get trackingStart => LocalDate.parse(_meta[_keyTrackingStart]!);
+  /// Null if there is none with this [id] (anymore).
+  Activity? activity(int id) {
+    for (final a in activities.value) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
 
+  /// When the days left unanswered are asked about again, and a stage or exam on a day without training.
   LocalTime get reminderTime {
     final text = _meta[_keyReminderTime];
     return text == null ? defaultReminderTime : LocalTime.parse(text);
@@ -121,80 +164,109 @@ class Store {
 
   Future<void> setCalendarCheck(bool value) => _setMeta(_keyCalendarCheck, value ? '1' : '0');
 
-  Future<void> setProgram(Program value) async {
-    await _setMeta(_keyProgram, jsonEncode(BackupCodec.programToJson(value)));
-    program.value = value;
+  /// Adds a sport with these training [days], asked about from [from] on. Returns its id.
+  Future<int> addActivity(String name, LocalDate from, Map<int, Slot> days) async {
+    final program = Program([Period(null, days)]);
+    final id = await _db.insert('activities', {
+      'name': name,
+      'tracking_start': from.toString(),
+      'program': _programText(program),
+    });
+    await _refresh();
+    return id;
   }
 
-  static Program _readProgram(Map<String, String> meta) {
-    final text = meta[_keyProgram];
-    return text == null ? Program.standard : BackupCodec.programFromJson(jsonDecode(text));
+  Future<void> renameActivity(int id, String name) => _updateActivity(id, {'name': name});
+
+  Future<void> setProgram(int id, Program program) => _updateActivity(id, {'program': _programText(program)});
+
+  /// Stops asking about a sport, keeping its history.
+  Future<void> archive(int id, LocalDate today) => setProgram(id, activity(id)!.program.paused(today));
+
+  Future<void> resume(int id, LocalDate from, [Map<int, Slot>? days]) =>
+      setProgram(id, activity(id)!.program.resumed(from, days));
+
+  /// Removes a sport and its history. There is always at least one left.
+  Future<void> deleteActivity(int id) async {
+    if (activities.value.length < 2) throw StateError('The only activity');
+    await _db.transaction((txn) async {
+      await txn.delete('entries', where: 'activity = ?', whereArgs: [id]);
+      await txn.delete('activities', where: 'id = ?', whereArgs: [id]);
+    });
+    await _refresh();
   }
 
-  /// The day whose question moment was last handled by a notification. Not part of the backup.
-  LocalDate? get askedOn {
-    final text = _meta[_keyAskedOn];
-    return text == null ? null : LocalDate.parse(text);
+  /// The day whose question moments were last handled by a notification, and the hour. Not part of
+  /// the backup.
+  DateTime? get askedAt => _time(_keyAskedAt);
+
+  Future<void> setAskedAt(DateTime value) => _setMeta(_keyAskedAt, value.toIso8601String());
+
+  /// When the calendar was last checked for clashes. Not part of the backup.
+  DateTime? get conflictCheckedAt => _time(_keyCheckedAt);
+
+  Future<void> setConflictCheckedAt(DateTime value) => _setMeta(_keyCheckedAt, value.toIso8601String());
+
+  DateTime? _time(String key) {
+    final text = _meta[key];
+    return text == null ? null : DateTime.parse(text);
   }
-
-  Future<void> setAskedOn(LocalDate value) => _setMeta(_keyAskedOn, value.toString());
-
-  /// The last day whose "are you still going?" got an answer. Not part of the backup.
-  final ValueNotifier<LocalDate?> conflictAnsweredOn = ValueNotifier(null);
 
   /// "Merg" records nothing about the day, the usual question still comes; "Nu merg" is an absence.
-  Future<void> answerConflict(LocalDate date, {required bool going}) async {
-    await _setMeta(_keyConflictAnswered, date.toString());
-    conflictAnsweredOn.value = date;
-    if (!going) await setStatus(date, Status.absent);
-  }
-
-  void _readConflictAnswered() {
-    final text = _meta[_keyConflictAnswered];
-    conflictAnsweredOn.value = text == null ? null : LocalDate.parse(text);
+  Future<void> answerConflict(int id, LocalDate date, {required bool going}) async {
+    await _db.update('activities', {'conflict_answered_on': date.toString()}, where: 'id = ?', whereArgs: [id]);
+    if (going) {
+      await _refresh();
+    } else {
+      await setStatus(id, date, Status.absent);
+    }
   }
 
   /// Records or clears the answer for a day. A plain training row with no answer is removed.
-  Future<void> setStatus(LocalDate date, Status? status) async {
-    final current = _entry(date);
+  Future<void> setStatus(int id, LocalDate date, Status? status) async {
+    final current = activity(id)?.entryOn(date);
     final kind = current?.kind ?? Kind.training;
     if (status == null && kind == Kind.training) {
-      await _delete(_db, date);
+      await _delete(_db, id, date);
     } else {
-      await _insert(_db, Entry(date, kind, status, current?.title));
+      await _insert(_db, id, Entry(date, kind, status, current?.title));
     }
     await _refresh();
   }
 
   /// Adds or edits a stage or exam on each day of a range, keeping answers already given.
-  Future<void> putEvent(LocalDate from, LocalDate to, Kind kind, String title) async {
+  Future<void> putEvent(int id, LocalDate from, LocalDate to, Kind kind, String title) async {
+    final current = activity(id);
     await _db.transaction((txn) async {
       for (var day = from; !day.isAfter(to); day = day.plusDays(1)) {
-        await _insert(txn, Entry(day, kind, _entry(day)?.status, title));
+        await _insert(txn, id, Entry(day, kind, current?.entryOn(day)?.status, title));
       }
     });
     await _refresh();
   }
 
   /// Removes the event label. An answer stays only if the day is a regular training anyway.
-  Future<void> removeEvent(LocalDate date) async {
-    final current = _entry(date);
+  Future<void> removeEvent(int id, LocalDate date) async {
+    final of = activity(id);
+    final current = of?.entryOn(date);
     if (current == null) return;
-    if (current.status != null && program.value.isTrainingDay(date)) {
-      await _insert(_db, Entry(date, Kind.training, current.status, null));
+    if (current.status != null && of!.program.isTrainingDay(date)) {
+      await _insert(_db, id, Entry(date, Kind.training, current.status, null));
     } else {
-      await _delete(_db, date);
+      await _delete(_db, id, date);
     }
     await _refresh();
   }
 
-  /// Marks every day in [from]..[to] as vacation: no question is ever asked about these days (not
-  /// even later), and they don't count in statistics. Overwrites any existing answer or event on
-  /// those days.
-  Future<void> setVacation(LocalDate from, LocalDate to) async {
+  /// Marks every day in [from]..[to] as vacation for these sports: no question is ever asked about
+  /// these days (not even later), and they don't count in statistics. Overwrites any existing answer
+  /// or event on those days.
+  Future<void> setVacation(Iterable<int> ids, LocalDate from, LocalDate to) async {
     await _db.transaction((txn) async {
-      for (var day = from; !day.isAfter(to); day = day.plusDays(1)) {
-        await _insert(txn, Entry(day, Kind.vacation, Status.notHeld, 'Vacanță'));
+      for (final id in ids) {
+        for (var day = from; !day.isAfter(to); day = day.plusDays(1)) {
+          await _insert(txn, id, Entry(day, Kind.vacation, Status.notHeld, 'Vacanță'));
+        }
       }
     });
     await _refresh();
@@ -202,39 +274,37 @@ class Store {
 
   /// Clears the whole vacation block that [date] belongs to (every contiguous vacation day around
   /// it), so those days can be asked about normally again.
-  Future<void> removeVacation(LocalDate date) async {
-    if (_entry(date)?.kind != Kind.vacation) return;
+  Future<void> removeVacation(int id, LocalDate date) async {
+    final of = activity(id);
+    bool vacation(LocalDate day) => of?.entryOn(day)?.kind == Kind.vacation;
+    if (!vacation(date)) return;
     var start = date;
-    while (_entry(start.plusDays(-1))?.kind == Kind.vacation) {
+    while (vacation(start.plusDays(-1))) {
       start = start.plusDays(-1);
     }
     var end = date;
-    while (_entry(end.plusDays(1))?.kind == Kind.vacation) {
+    while (vacation(end.plusDays(1))) {
       end = end.plusDays(1);
     }
     await _db.transaction((txn) async {
       for (var day = start; !day.isAfter(end); day = day.plusDays(1)) {
-        await _delete(txn, day);
+        await _delete(txn, id, day);
       }
     });
     await _refresh();
   }
 
-  String exportBackup() => BackupCodec.encode(Backup(trackingStart, entries.value, program.value));
+  String exportBackup() => BackupCodec.encode(Backup(activities.value));
 
-  /// Replaces every entry, the tracking start and the program with the backup's. Throws, changing nothing, if
-  /// [text] is not a valid backup.
+  /// Replaces every activity with the backup's. Throws, changing nothing, if [text] is not a valid
+  /// backup.
   Future<void> importBackup(String text) async {
     final backup = BackupCodec.decode(text);
     await _db.transaction((txn) async {
       await txn.delete('entries');
-      await txn.delete('meta', where: 'key = ?', whereArgs: [_keyProgram]);
+      await txn.delete('activities');
       await _writeBackup(txn, backup);
     });
-    _meta
-      ..clear()
-      ..addAll(await _readMeta(_db));
-    program.value = backup.program;
     await _refresh();
   }
 
@@ -273,15 +343,13 @@ class Store {
     );
   }
 
-  Entry? _entry(LocalDate date) {
-    for (final e in entries.value) {
-      if (e.date == date) return e;
-    }
-    return null;
+  Future<void> _refresh() async {
+    activities.value = await _readActivities(_db);
   }
 
-  Future<void> _refresh() async {
-    entries.value = await _readEntries(_db);
+  Future<void> _updateActivity(int id, Map<String, Object?> values) async {
+    await _db.update('activities', values, where: 'id = ?', whereArgs: [id]);
+    await _refresh();
   }
 
   Future<void> _setMeta(String key, String value) async {
@@ -289,27 +357,27 @@ class Store {
     _meta[key] = value;
   }
 
+  static String? _programText(Program program) =>
+      program == Program.standard ? null : jsonEncode(BackupCodec.programToJson(program));
+
   static Future<void> _writeBackup(DatabaseExecutor db, Backup backup) async {
-    for (final entry in backup.entries) {
-      await _insert(db, entry);
-    }
-    await db.insert(
-      'meta',
-      {'key': _keyTrackingStart, 'value': backup.trackingStart.toString()},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-    if (backup.program != Program.standard) {
-      await db.insert(
-        'meta',
-        {'key': _keyProgram, 'value': jsonEncode(BackupCodec.programToJson(backup.program))},
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+    for (final activity in backup.activities) {
+      await db.insert('activities', {
+        'id': activity.id,
+        'name': activity.name,
+        'tracking_start': activity.trackingStart.toString(),
+        'program': _programText(activity.program),
+      });
+      for (final entry in activity.entries) {
+        await _insert(db, activity.id, entry);
+      }
     }
   }
 
-  static Future<void> _insert(DatabaseExecutor db, Entry entry) => db.insert(
+  static Future<void> _insert(DatabaseExecutor db, int activity, Entry entry) => db.insert(
         'entries',
         {
+          'activity': activity,
           'date': entry.date.toString(),
           'kind': kindNames[entry.kind],
           'status': entry.status == null ? null : statusNames[entry.status],
@@ -318,16 +386,33 @@ class Store {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
 
-  static Future<void> _delete(DatabaseExecutor db, LocalDate date) =>
-      db.delete('entries', where: 'date = ?', whereArgs: [date.toString()]);
+  static Future<void> _delete(DatabaseExecutor db, int activity, LocalDate date) =>
+      db.delete('entries', where: 'activity = ? AND date = ?', whereArgs: [activity, date.toString()]);
 
-  static Future<List<Entry>> _readEntries(DatabaseExecutor db) async => [
-        for (final row in await db.rawQuery('SELECT date, kind, status, title FROM entries ORDER BY date'))
-          Entry(
+  static Future<List<Activity>> _readActivities(DatabaseExecutor db) async {
+    final entries = <int, List<Entry>>{};
+    for (final row in await db.rawQuery('SELECT activity, date, kind, status, title FROM entries ORDER BY date')) {
+      entries.putIfAbsent(row['activity'] as int, () => []).add(Entry(
             LocalDate.parse(row['date'] as String),
             kindFromName(row['kind'] as String),
             row['status'] == null ? null : statusFromName(row['status'] as String),
             row['title'] as String?,
-          ),
-      ];
+          ));
+    }
+    return [
+      for (final row in await db.query('activities', orderBy: 'id'))
+        Activity(
+          id: row['id'] as int,
+          name: row['name'] as String,
+          trackingStart: LocalDate.parse(row['tracking_start'] as String),
+          program: row['program'] == null
+              ? Program.standard
+              : BackupCodec.programFromJson(jsonDecode(row['program'] as String)),
+          entries: entries[row['id']] ?? const [],
+          conflictAnsweredOn: row['conflict_answered_on'] == null
+              ? null
+              : LocalDate.parse(row['conflict_answered_on'] as String),
+        ),
+    ];
+  }
 }

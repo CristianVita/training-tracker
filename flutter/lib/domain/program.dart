@@ -1,7 +1,7 @@
 // The training program: which weekdays have training, and when. It changes over time, so it is a list
 // of periods, each with the date it applies from; a change never rewrites what came before it.
 //
-// This is the program of one activity (today the only one, Aikido).
+// Each activity (sport) has its own. A later period with no days is a pause: an archived activity.
 import 'dates.dart';
 
 /// The hours of one training day.
@@ -28,7 +28,7 @@ class Period {
   /// The first day it applies to; null for the first period, which covers everything before the rest.
   final LocalDate? from;
 
-  /// By weekday, 1 = Monday … 7 = Sunday. Never empty.
+  /// By weekday, 1 = Monday … 7 = Sunday. Empty only in a pause, never in the first period.
   final Map<int, Slot> days;
 
   const Period(this.from, this.days);
@@ -38,6 +38,7 @@ class Period {
 
   /// "L, Mi, V 20:00–21:00", one line for each set of hours.
   String describe() {
+    if (days.isEmpty) return 'Pauză';
     final byHours = <Slot, List<int>>{};
     for (final day in days.keys.toList()..sort()) {
       byHours.putIfAbsent(days[day]!, () => []).add(day);
@@ -84,7 +85,7 @@ class Program {
       throw const FormatException('Program has two periods for the same date');
     }
     for (final period in sorted) {
-      if (period.days.isEmpty ||
+      if ((period.from == null && period.days.isEmpty) ||
           period.days.entries.any((e) => e.key < DateTime.monday || e.key > DateTime.sunday || !e.value.isValid)) {
         throw const FormatException('Program has an invalid period');
       }
@@ -106,6 +107,25 @@ class Program {
     final others = periods.where((p) => p.from != from).toList();
     final before = Program._(others).periodOn(from.plusDays(-1));
     return Program([...others, if (!added.sameDays(before)) added]);
+  }
+
+  /// Whether it ends in a pause.
+  bool get isPaused => periods.last.days.isEmpty;
+
+  /// No training from [today] on; anything planned after it is dropped.
+  Program paused(LocalDate today) => Program([
+        ...periods.where((p) => p.from == null || p.from!.isBefore(today)),
+        Period(today, const {}),
+      ]);
+
+  /// The days it had before the pause, if it is in one.
+  Map<int, Slot> get lastDays => periods.lastWhere((p) => p.days.isNotEmpty).days;
+
+  /// Ends the pause on [from], with [days] or those it had before.
+  Program resumed(LocalDate from, [Map<int, Slot>? days]) {
+    if (!isPaused) return this;
+    final kept = Program(periods.where((p) => p.from == null || p.from!.isBefore(from)).toList());
+    return kept.withPeriod(from, days ?? lastDays);
   }
 
   /// Without the period that starts on [from]; the one before it takes over its days.

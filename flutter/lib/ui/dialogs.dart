@@ -7,15 +7,21 @@ import '../domain/schedule.dart';
 Future<void> showDayDialog(BuildContext context, Store store, LocalDate date) =>
     showDialog(context: context, builder: (_) => DayDialog(store: store, date: date));
 
-/// The add/edit dialog. With [existing] it renames that one day; otherwise it covers a date range.
-Future<void> showEventDialog(BuildContext context, Store store, LocalDate initialDate, {Entry? existing}) =>
-    showDialog(context: context, builder: (_) => EventDialog(store: store, initialDate: initialDate, existing: existing));
+/// The add/edit dialog. With [existing] it renames that one day of [activity]; otherwise it covers a
+/// date range, of a sport chosen in the dialog.
+Future<void> showEventDialog(BuildContext context, Store store, LocalDate initialDate,
+        {int? activity, Entry? existing}) =>
+    showDialog(
+      context: context,
+      builder: (_) => EventDialog(store: store, initialDate: initialDate, activity: activity, existing: existing),
+    );
 
-/// Changes the training days and hours from a chosen date on, starting from today's.
-Future<void> showProgramDialog(BuildContext context, Store store, LocalDate today) =>
-    showDialog(context: context, builder: (_) => ProgramDialog(store: store, today: today));
+/// Changes the training days and hours of a sport from a chosen date on, starting from today's; an
+/// archived one is resumed. Without [activity], adds a sport.
+Future<void> showProgramDialog(BuildContext context, Store store, LocalDate today, {int? activity}) =>
+    showDialog(context: context, builder: (_) => ProgramDialog(store: store, today: today, activity: activity));
 
-/// One day: its answer and its stage, exam or vacation. Redraws as the store changes.
+/// One day: for each sport, its answer and its stage, exam or vacation. Redraws as the store changes.
 class DayDialog extends StatelessWidget {
   final Store store;
   final LocalDate date;
@@ -25,9 +31,11 @@ class DayDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
-      valueListenable: store.entries,
-      builder: (context, entries, _) {
-        final entry = entries.where((e) => e.date == date).firstOrNull;
+      valueListenable: store.activities,
+      builder: (context, activities, _) {
+        final several = activities.length > 1;
+        final sports = activities.where((a) => !a.archived || a.entryOn(date) != null).toList();
+        final onVacation = sports.where((a) => a.entryOn(date)?.kind == Kind.vacation).toList();
         return AlertDialog(
           title: Text(formatDay(date)),
           content: SingleChildScrollView(
@@ -35,7 +43,36 @@ class DayDialog extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               spacing: 12,
-              children: entry?.kind == Kind.vacation ? _vacation(context) : _answers(context, entry),
+              children: [
+                for (final (i, a) in sports.indexed) ...[
+                  if (several) ...[
+                    if (i > 0) const Divider(height: 1),
+                    Text(a.name, style: Theme.of(context).textTheme.titleMedium),
+                  ],
+                  if (a.entryOn(date)?.kind == Kind.vacation)
+                    ..._vacation(context, a, several)
+                  else
+                    ..._answers(context, a, several),
+                ],
+                if (several && onVacation.length > 1)
+                  TextButton(
+                    onPressed: () async {
+                      Navigator.pop(context);
+                      for (final a in onVacation) {
+                        await store.removeVacation(a.id, date);
+                      }
+                    },
+                    child: const Text('Șterge vacanța la toate'),
+                  ),
+                if (several && sports.any((a) => !a.archived))
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: () => showEventDialog(context, store, date),
+                      child: const Text('Adaugă eveniment', textAlign: TextAlign.center),
+                    ),
+                  ),
+              ],
             ),
           ),
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Gata'))],
@@ -44,23 +81,27 @@ class DayDialog extends StatelessWidget {
     );
   }
 
-  List<Widget> _vacation(BuildContext context) => [
+  List<Widget> _vacation(BuildContext context, Activity activity, bool several) => [
         const Text('Vacanță — nu primești întrebări în această perioadă.'),
         TextButton(
+          key: ValueKey('remove-vacation-${activity.id}'),
           onPressed: () {
-            Navigator.pop(context);
-            store.removeVacation(date);
+            // With other sports below, the dialog stays for them.
+            if (!several) Navigator.pop(context);
+            store.removeVacation(activity.id, date);
           },
           child: const Text('Șterge vacanța'),
         ),
       ];
 
-  List<Widget> _answers(BuildContext context, Entry? entry) {
+  List<Widget> _answers(BuildContext context, Activity activity, bool several) {
+    final entry = activity.entryOn(date);
     final title = entry?.title;
     Widget chip(String label, Status status) => FilterChip(
+          key: ValueKey('${status.name}-${activity.id}'),
           label: Text(label),
           selected: entry?.status == status,
-          onSelected: (_) => store.setStatus(date, status),
+          onSelected: (_) => store.setStatus(activity.id, date, status),
         );
 
     return [
@@ -68,22 +109,28 @@ class DayDialog extends StatelessWidget {
       Wrap(spacing: 6, runSpacing: 6, children: [chip('Am fost', Status.present), chip('N-am fost', Status.absent)]),
       chip('Nu s-a ținut', Status.notHeld),
       if (entry?.status != null)
-        TextButton(onPressed: () => store.setStatus(date, null), child: const Text('Șterge răspunsul')),
-      SizedBox(
-        width: double.infinity,
-        child: OutlinedButton(
-          onPressed: () => showEventDialog(context, store, date, existing: title != null ? entry : null),
-          child: Text(
-            title != null ? 'Editează evenimentul' : 'Adaugă eveniment',
-            textAlign: TextAlign.center,
+        TextButton(
+          onPressed: () => store.setStatus(activity.id, date, null),
+          child: const Text('Șterge răspunsul'),
+        ),
+      // With several sports, adding is one button for all of them, at the bottom.
+      if (!several || title != null)
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: () => showEventDialog(context, store, date,
+                activity: activity.id, existing: title != null ? entry : null),
+            child: Text(
+              title != null ? 'Editează evenimentul' : 'Adaugă eveniment',
+              textAlign: TextAlign.center,
+            ),
           ),
         ),
-      ),
       if (title != null)
         TextButton(
           onPressed: () {
-            Navigator.pop(context);
-            store.removeEvent(date);
+            if (!several) Navigator.pop(context);
+            store.removeEvent(activity.id, date);
           },
           child: const Text('Șterge evenimentul'),
         ),
@@ -94,9 +141,10 @@ class DayDialog extends StatelessWidget {
 class EventDialog extends StatefulWidget {
   final Store store;
   final LocalDate initialDate;
+  final int? activity;
   final Entry? existing;
 
-  const EventDialog({super.key, required this.store, required this.initialDate, this.existing});
+  const EventDialog({super.key, required this.store, required this.initialDate, this.activity, this.existing});
 
   @override
   State<EventDialog> createState() => _EventDialogState();
@@ -111,6 +159,14 @@ class _EventDialogState extends State<EventDialog> {
   late LocalDate _from = widget.initialDate;
   late LocalDate _to = widget.initialDate;
 
+  late final List<Activity> _sports = widget.store.activities.value.where((a) => !a.archived).toList();
+
+  /// The sport of the event.
+  late int _sport = widget.activity ?? _sports.first.id;
+
+  /// The sports on vacation: all, unless unticked.
+  late final Set<int> _away = {for (final a in _sports) a.id};
+
   @override
   void dispose() {
     _title.dispose();
@@ -120,15 +176,16 @@ class _EventDialogState extends State<EventDialog> {
   void _save() {
     Navigator.pop(context);
     if (_kind == Kind.vacation) {
-      widget.store.setVacation(_from, _to);
+      widget.store.setVacation(_away, _from, _to);
     } else {
-      widget.store.putEvent(_from, _to, _kind, _title.text.trim());
+      widget.store.putEvent(_sport, _from, _to, _kind, _title.text.trim());
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final isNew = widget.existing == null;
+    final vacation = _kind == Kind.vacation;
     Widget chip(String label, Kind kind) => FilterChip(
           label: Text(label),
           selected: _kind == kind,
@@ -153,7 +210,30 @@ class _EventDialogState extends State<EventDialog> {
                   if (isNew) chip('Vacanță', Kind.vacation),
                 ],
               ),
-              if (_kind != Kind.vacation)
+              if (isNew && _sports.length > 1) ...[
+                Text(vacation ? 'Vacanță la:' : 'La ce sport:'),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final a in _sports)
+                      if (vacation)
+                        FilterChip(
+                          key: ValueKey('away-${a.id}'),
+                          label: Text(a.name),
+                          selected: _away.contains(a.id),
+                          onSelected: (on) => setState(() => on ? _away.add(a.id) : _away.remove(a.id)),
+                        )
+                      else
+                        ChoiceChip(
+                          key: ValueKey('sport-${a.id}'),
+                          label: Text(a.name),
+                          selected: _sport == a.id,
+                          onSelected: (_) => setState(() => _sport = a.id),
+                        ),
+                  ],
+                ),
+              ],
+              if (!vacation)
                 TextField(
                   controller: _title,
                   textCapitalization: TextCapitalization.sentences,
@@ -184,7 +264,7 @@ class _EventDialogState extends State<EventDialog> {
         ValueListenableBuilder(
           valueListenable: _title,
           builder: (context, title, _) => TextButton(
-            onPressed: _kind == Kind.vacation || title.text.trim().isNotEmpty ? _save : null,
+            onPressed: (vacation ? _away.isNotEmpty : title.text.trim().isNotEmpty) ? _save : null,
             child: const Text('Salvează'),
           ),
         ),
@@ -193,19 +273,40 @@ class _EventDialogState extends State<EventDialog> {
   }
 }
 
+/// What is wrong with [name] for the sport [id] (null for a new one), or null when it will do.
+String? nameError(Store store, String name, int? id) {
+  final wanted = name.trim().toLowerCase();
+  if (wanted.isEmpty) return 'Scrie numele sportului.';
+  final taken = store.activities.value.any((a) => a.id != id && a.name.toLowerCase() == wanted);
+  return taken ? 'Ai deja un sport cu numele ăsta.' : null;
+}
+
 class ProgramDialog extends StatefulWidget {
   final Store store;
   final LocalDate today;
+  final int? activity;
 
-  const ProgramDialog({super.key, required this.store, required this.today});
+  const ProgramDialog({super.key, required this.store, required this.today, this.activity});
 
   @override
   State<ProgramDialog> createState() => _ProgramDialogState();
 }
 
 class _ProgramDialogState extends State<ProgramDialog> {
-  late final Map<int, Slot> _days = {...widget.store.program.value.periodOn(widget.today).days};
+  late final Activity? _activity = widget.activity == null ? null : widget.store.activity(widget.activity!);
+
+  late final Map<int, Slot> _days = {
+    if (_activity case final activity?)
+      ...activity.archived ? activity.program.lastDays : activity.program.periodOn(widget.today).days,
+  };
   late LocalDate _from = widget.today;
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
 
   /// A newly ticked day gets the hours of the first ticked one.
   void _toggle(int day, bool on) => setState(() {
@@ -245,11 +346,19 @@ class _ProgramDialogState extends State<ProgramDialog> {
 
   void _save() {
     Navigator.pop(context);
-    widget.store.setProgram(widget.store.program.value.withPeriod(_from, _days));
+    final activity = _activity;
+    if (activity == null) {
+      widget.store.addActivity(_name.text.trim(), _from, _days);
+    } else if (activity.archived) {
+      widget.store.resume(activity.id, _from, _days);
+    } else {
+      widget.store.setProgram(activity.id, activity.program.withPeriod(_from, _days));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final activity = _activity;
     final error = _days.isEmpty
         ? 'Alege cel puțin o zi.'
         : _days.values.any((slot) => !slot.isValid)
@@ -267,7 +376,11 @@ class _ProgramDialogState extends State<ProgramDialog> {
         );
 
     return AlertDialog(
-      title: const Text('Programul'),
+      title: Text(activity == null
+          ? 'Sport nou'
+          : activity.archived
+              ? 'Reia „${activity.name}”'
+              : 'Programul'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       content: SizedBox(
         width: double.maxFinite,
@@ -276,6 +389,19 @@ class _ProgramDialogState extends State<ProgramDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (activity == null)
+                ValueListenableBuilder(
+                  valueListenable: _name,
+                  builder: (context, value, _) => TextField(
+                    controller: _name,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      labelText: 'Numele sportului',
+                      border: const OutlineInputBorder(),
+                      errorText: value.text.isEmpty ? null : nameError(widget.store, value.text, null),
+                    ),
+                  ),
+                ),
               for (var day = DateTime.monday; day <= DateTime.sunday; day++)
                 Row(
                   children: [
@@ -296,7 +422,9 @@ class _ProgramDialogState extends State<ProgramDialog> {
               const SizedBox(height: 12),
               _DateButton('De la', _from, (date) => setState(() => _from = date)),
               const SizedBox(height: 8),
-              const Text('Zilele dinaintea acestei date păstrează programul de până acum.'),
+              Text(activity == null
+                  ? 'Te întreb despre antrenamente începând cu această dată.'
+                  : 'Zilele dinaintea acestei date păstrează programul de până acum.'),
               if (error != null) Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ),
@@ -304,8 +432,71 @@ class _ProgramDialogState extends State<ProgramDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Renunță')),
-        TextButton(onPressed: error == null ? _save : null, child: const Text('Salvează')),
+        ValueListenableBuilder(
+          valueListenable: _name,
+          builder: (context, name, _) => TextButton(
+            onPressed: error == null && (activity != null || nameError(widget.store, name.text, null) == null)
+                ? _save
+                : null,
+            child: const Text('Salvează'),
+          ),
+        ),
       ],
+    );
+  }
+}
+
+class RenameDialog extends StatefulWidget {
+  final Store store;
+  final Activity activity;
+
+  const RenameDialog({super.key, required this.store, required this.activity});
+
+  @override
+  State<RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<RenameDialog> {
+  late final _name = TextEditingController(text: widget.activity.name);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder(
+      valueListenable: _name,
+      builder: (context, value, _) {
+        final error = nameError(widget.store, value.text, widget.activity.id);
+        return AlertDialog(
+          title: const Text('Redenumește'),
+          content: TextField(
+            controller: _name,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Numele sportului',
+              border: const OutlineInputBorder(),
+              errorText: error,
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Renunță')),
+            TextButton(
+              onPressed: error != null
+                  ? null
+                  : () {
+                      Navigator.pop(context);
+                      widget.store.renameActivity(widget.activity.id, value.text.trim());
+                    },
+              child: const Text('Salvează'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

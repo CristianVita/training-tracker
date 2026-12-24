@@ -51,50 +51,144 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _removePeriod(LocalDate from) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Ștergi perioada?'),
-        content: Text(
-          'Din ${formatDay(from)} ${from.year} se va aplica programul dinainte, '
-          'iar statisticile se recalculează. Răspunsurile rămân.',
+  Future<bool> _confirm(String title, String content, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(content),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Renunță')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Renunță')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Șterge')),
-        ],
-      ),
+      ) ==
+      true;
+
+  Future<void> _removePeriod(Activity activity, LocalDate from) async {
+    final confirmed = await _confirm(
+      'Ștergi perioada?',
+      'Din ${formatDay(from)} ${from.year} se va aplica programul dinainte, '
+          'iar statisticile se recalculează. Răspunsurile rămân.',
+      'Șterge',
     );
-    if (confirmed != true) return;
-    await widget.store.setProgram(widget.store.program.value.without(from));
+    if (confirmed) await widget.store.setProgram(activity.id, activity.program.without(from));
   }
 
-  /// The program in effect today, then every period once it has been changed.
-  List<Widget> _program() {
-    final program = widget.store.program.value;
-    String since(LocalDate? from) => from == null ? 'De la început' : 'Din ${formatDay(from)} ${from.year}';
-    return [
-      Text(program.periodOn(widget.today).describe()),
-      if (program.periods.length > 1)
-        for (final period in program.periods)
-          Row(
+  Future<void> _archive(Activity activity) async {
+    final confirmed = await _confirm(
+      'Arhivezi „${activity.name}”?',
+      'Nu mai primești întrebări despre el. Istoricul rămâne și îl poți relua oricând.',
+      'Arhivează',
+    );
+    if (confirmed) await widget.store.archive(activity.id, widget.today);
+  }
+
+  Future<void> _delete(Activity activity) async {
+    var copyFirst = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text('Ștergi „${activity.name}”?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: Text(
-                  '${since(period.from)}:\n${period.describe()}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              const Text('Dispare definitiv, cu tot istoricul și statisticile lui.'),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Salvează mai întâi o copie'),
+                value: copyFirst,
+                onChanged: (on) => setState(() => copyFirst = on!),
               ),
-              if (period.from case final from?)
-                IconButton(
-                  tooltip: 'Șterge perioada',
-                  onPressed: () => _removePeriod(from),
-                  icon: const Icon(Icons.delete_outline),
-                ),
             ],
           ),
-    ];
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Renunță')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Șterge definitiv')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    // A copy that was asked for and not made keeps the sport.
+    if (copyFirst && !await _export()) return;
+    await widget.store.deleteActivity(activity.id);
+  }
+
+  /// A sport: the program in effect today, then every period once it has been changed.
+  Widget _sport(Activity activity) {
+    final text = Theme.of(context).textTheme;
+    final program = activity.program;
+    final several = widget.store.activities.value.length > 1;
+    String since(LocalDate? from) => from == null ? 'De la început' : 'Din ${formatDay(from)} ${from.year}';
+    return Card.outlined(
+      key: ValueKey('activity-${activity.id}'),
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 4, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(activity.name, style: text.titleMedium)),
+                PopupMenuButton<VoidCallback>(
+                  tooltip: 'Opțiuni pentru ${activity.name}',
+                  onSelected: (run) => run(),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: () => showDialog<void>(
+                        context: this.context,
+                        builder: (_) => RenameDialog(store: widget.store, activity: activity),
+                      ),
+                      child: const Text('Redenumește'),
+                    ),
+                    if (!activity.archived)
+                      PopupMenuItem(value: () => _archive(activity), child: const Text('Arhivează')),
+                    if (several) PopupMenuItem(value: () => _delete(activity), child: const Text('Șterge')),
+                  ],
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(activity.archived
+                      ? 'Arhivat ${since(program.periods.last.from).toLowerCase()}'
+                      : program.periodOn(widget.today).describe()),
+                  if (program.periods.length > 1)
+                    for (final period in program.periods)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text('${since(period.from)}:\n${period.describe()}', style: text.bodySmall),
+                          ),
+                          if (period.from case final from?)
+                            IconButton(
+                              tooltip: 'Șterge perioada',
+                              onPressed: () => _removePeriod(activity, from),
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                        ],
+                      ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    key: ValueKey('program-${activity.id}'),
+                    onPressed: () =>
+                        showProgramDialog(context, widget.store, widget.today, activity: activity.id),
+                    child: Text(activity.archived ? 'Reia activitatea' : 'Schimbă programul'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleCalendar() async {
@@ -127,15 +221,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return 'Ultima copie: ${formatDay(LocalDate.fromDateTime(last))}, ora ${formatTime(last)}';
   }
 
-  Future<void> _export() async {
+  /// Whether the copy was made.
+  Future<bool> _export() async {
     final messenger = ScaffoldMessenger.of(context);
     try {
       if (await widget.files.save('antrenamente-aikido.json', widget.store.exportBackup())) {
         _say(messenger, 'Copia a fost salvată');
+        return true;
       }
     } catch (_) {
       _say(messenger, 'Salvarea a eșuat');
     }
+    return false;
   }
 
   Future<void> _restore() async {
@@ -174,13 +271,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         spacing: 12,
         children: [
           Text('Setări', style: text.headlineMedium),
-          Text('Program', style: text.titleMedium),
-          ..._program(),
-          button('Schimbă programul', () => showProgramDialog(context, widget.store, widget.today)),
-          Text('Întrebarea zilnică', style: text.titleMedium),
+          Text('Sporturi', style: text.titleMedium),
+          for (final activity in widget.store.activities.value) _sport(activity),
+          button('Adaugă sport', () => showProgramDialog(context, widget.store, widget.today)),
+          Text('Întrebările', style: text.titleMedium),
           const Text(
-            'La ora asta te întreabă despre ziua de azi și despre zilele rămase fără răspuns. '
-            'Dacă antrenamentul de azi se termină mai târziu, întreabă după ce se termină.',
+            'După fiecare antrenament te întreb cum a fost. La ora de mai jos întreb din nou despre '
+            'zilele rămase fără răspuns (și despre evenimentele din zilele fără antrenament).',
           ),
           button('Ora: ${widget.store.reminderTime}', _pickTime),
           if (widget.requestCalendar != null) ...[

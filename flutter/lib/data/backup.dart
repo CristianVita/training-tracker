@@ -6,29 +6,34 @@ import 'dart:convert';
 import '../domain/schedule.dart';
 
 class Backup {
-  final LocalDate trackingStart;
-  final List<Entry> entries;
-  final Program program;
+  /// Never empty. The ids are 1, 2… in the order of the file.
+  final List<Activity> activities;
 
-  const Backup(this.trackingStart, this.entries, [this.program = Program.standard]);
+  const Backup(this.activities);
+
+  /// The history of the usual activity alone, which is all the Kotlin app knows about.
+  Backup.single(LocalDate trackingStart, List<Entry> entries, [Program program = Program.standard])
+      : activities = [
+          Activity(
+            id: 1,
+            name: Activity.defaultName,
+            trackingStart: trackingStart,
+            program: program,
+            entries: entries,
+          ),
+        ];
 
   @override
   bool operator ==(Object other) =>
-      other is Backup && other.trackingStart == trackingStart && other.program == program && _sameList(other.entries, entries);
+      other is Backup &&
+      other.activities.length == activities.length &&
+      Iterable<int>.generate(activities.length).every((i) => other.activities[i] == activities[i]);
 
   @override
-  int get hashCode => Object.hash(trackingStart, program, Object.hashAll(entries));
+  int get hashCode => Object.hashAll(activities);
 
   @override
-  String toString() => 'Backup($trackingStart, $entries, $program)';
-}
-
-bool _sameList(List<Entry> a, List<Entry> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
+  String toString() => 'Backup($activities)';
 }
 
 /// Names used in backups and in the database, shared with the Kotlin app.
@@ -57,12 +62,26 @@ T _lookup<T>(Map<T, String> names, String name, String what) {
 }
 
 /// The backup file format, also used by the bundled assets/history.json.
+///
+/// Version 1 is the Kotlin app's: one history. It is still written while there is only the usual
+/// activity, so such a file is exactly what it used to be. Version 2 lists the activities.
 abstract final class BackupCodec {
   static String encode(Backup backup) {
-    final rows = [...backup.entries]..sort((a, b) => a.date.compareTo(b.date));
-    return const JsonEncoder.withIndent('  ').convert({
-      'version': 1,
-      'trackingStart': backup.trackingStart.toString(),
+    final single = backup.activities.length == 1 && backup.activities.single.name == Activity.defaultName;
+    return const JsonEncoder.withIndent('  ').convert(single
+        ? {'version': 1, ..._history(backup.activities.single)}
+        : {
+            'version': 2,
+            'activities': [
+              for (final activity in backup.activities) {'name': activity.name, ..._history(activity)},
+            ],
+          });
+  }
+
+  static Map<String, Object?> _history(Activity activity) {
+    final rows = [...activity.entries]..sort((a, b) => a.date.compareTo(b.date));
+    return {
+      'trackingStart': activity.trackingStart.toString(),
       'entries': [
         for (final entry in rows)
           {
@@ -72,10 +91,9 @@ abstract final class BackupCodec {
             'title': entry.title,
           },
       ],
-      // Left out while the program was never changed, so such a file is exactly what it used to be.
-      // The Kotlin app ignores it.
-      if (backup.program != Program.standard) 'program': programToJson(backup.program),
-    });
+      // Left out while the program was never changed. The Kotlin app ignores it.
+      if (activity.program != Program.standard) 'program': programToJson(activity.program),
+    };
   }
 
   static List<Object> programToJson(Program program) => [
@@ -114,8 +132,22 @@ abstract final class BackupCodec {
   static Backup decode(String text) {
     final root = jsonDecode(text);
     if (root is! Map<String, dynamic>) throw const FormatException('Backup is not a JSON object');
-    final rows = root['entries'];
+    final list = root['activities'];
+    if (list == null) return Backup([_activity(root, 1, Activity.defaultName)]);
+    if (list is! List || list.isEmpty) throw const FormatException('Backup has no activities');
+    return Backup([
+      for (final (i, item) in list.indexed)
+        if (item is Map<String, dynamic>)
+          _activity(item, i + 1, _string(item, 'name'))
+        else
+          throw const FormatException('Activity is not a JSON object'),
+    ]);
+  }
+
+  static Activity _activity(Map<String, dynamic> json, int id, String name) {
+    final rows = json['entries'];
     if (rows is! List) throw const FormatException('Backup has no entries');
+    if (name.trim().isEmpty) throw const FormatException('Activity has no name');
     final entries = [
       for (final row in rows)
         if (row is Map<String, dynamic>)
@@ -128,7 +160,13 @@ abstract final class BackupCodec {
         else
           throw const FormatException('Backup entry is not a JSON object'),
     ];
-    return Backup(LocalDate.parse(_string(root, 'trackingStart')), entries, programFromJson(root['program']));
+    return Activity(
+      id: id,
+      name: name,
+      trackingStart: LocalDate.parse(_string(json, 'trackingStart')),
+      program: programFromJson(json['program']),
+      entries: entries,
+    );
   }
 
   static String _string(Map<String, dynamic> map, String key) {

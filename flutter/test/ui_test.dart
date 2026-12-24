@@ -98,7 +98,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Entry? entry(int day) => store.entries.value.where((e) => e.date == LocalDate(2026, 11, day)).firstOrNull;
+  Entry? entry(int day) => store.activity(1)!.entries.where((e) => e.date == LocalDate(2026, 11, day)).firstOrNull;
 
   testWidgets('home asks about past days and waits until the set hour for today', (tester) async {
     await start(tester, DateTime(2026, 11, 4, 10));
@@ -153,7 +153,7 @@ void main() {
 
     await tap(tester, find.text('Calendar'));
     final cell = find.byKey(ValueKey(LocalDate(2026, 11, 4)));
-    expect(tester.widget<DayCell>(cell).entry?.kind, Kind.vacation);
+    expect(tester.widget<DayCell>(cell).sports.single.entry?.kind, Kind.vacation);
     await tap(tester, cell);
     await tap(tester, find.text('Șterge vacanța'));
     expect(entry(4), isNull);
@@ -191,7 +191,7 @@ void main() {
     await tap(tester, find.text('Restaurează dintr-o copie'));
     await tap(tester, find.text('Înlocuiește'));
     expect(find.text('Fișierul nu este o copie validă'), findsOneWidget);
-    expect(store.trackingStart, LocalDate(2026, 11, 2));
+    expect(store.activity(1)!.trackingStart, LocalDate(2026, 11, 2));
   });
 
   testWidgets('the program is changed from today, and the period can be removed', (tester) async {
@@ -199,6 +199,7 @@ void main() {
     await tap(tester, find.text('Setări'));
     expect(find.text('L, Mi, V 20:00–21:00'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Schimbă programul'));
     await tap(tester, find.text('Schimbă programul'));
     for (final day in [1, 3, 5]) {
       await tap(tester, find.byKey(ValueKey('day-$day')));
@@ -207,17 +208,17 @@ void main() {
     expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Salvează')).onPressed, isNull);
     await tap(tester, find.byKey(const ValueKey('day-2')));
     await tap(tester, find.text('Salvează'));
-    expect(store.program.value.periods.length, 2);
-    expect(store.program.value.slotOn(LocalDate(2026, 11, 10)), const Slot(LocalTime(20, 0), LocalTime(21, 0)));
-    expect(store.program.value.slotOn(LocalDate(2026, 11, 9)), isNull);
+    expect(store.activity(1)!.program.periods.length, 2);
+    expect(store.activity(1)!.program.slotOn(LocalDate(2026, 11, 10)), const Slot(LocalTime(20, 0), LocalTime(21, 0)));
+    expect(store.activity(1)!.program.slotOn(LocalDate(2026, 11, 9)), isNull);
     // Monday was before the change, so it is still asked about.
-    expect(store.program.value.isTrainingDay(LocalDate(2026, 11, 2)), isTrue);
+    expect(store.activity(1)!.program.isTrainingDay(LocalDate(2026, 11, 2)), isTrue);
     expect(reminders.scheduled, 1);
 
     await tester.ensureVisible(find.byTooltip('Șterge perioada'));
     await tap(tester, find.byTooltip('Șterge perioada'));
     await tap(tester, find.text('Șterge'));
-    expect(store.program.value, Program.standard);
+    expect(store.activity(1)!.program, Program.standard);
     expect(reminders.scheduled, 2);
   });
 
@@ -234,7 +235,7 @@ void main() {
       await tap(tester, find.text('Merg'));
       expect(find.text(question), findsNothing);
       expect(entry(4), isNull);
-      expect(store.conflictAnsweredOn.value, LocalDate(2026, 11, 4));
+      expect(store.activity(1)!.conflictAnsweredOn, LocalDate(2026, 11, 4));
       expect(reminders.synced, 1);
       // Still gone after leaving the screen and coming back.
       await tap(tester, find.text('Setări'));
@@ -248,14 +249,14 @@ void main() {
       await tap(tester, find.text('Nu merg'));
       expect(entry(4)?.status, Status.absent);
       expect(find.text(question), findsNothing);
-      await tester.runAsync(() => store.setStatus(LocalDate(2026, 11, 4), null));
+      await tester.runAsync(() => store.setStatus(1, LocalDate(2026, 11, 4), null));
       await tester.pumpAndSettle();
       expect(find.text(question), findsNothing);
     });
 
     testWidgets('answered from the notification takes the card away', (tester) async {
       await start(tester, DateTime(2026, 11, 4, 19, 30));
-      await tester.runAsync(() => store.answerConflict(LocalDate(2026, 11, 4), going: true));
+      await tester.runAsync(() => store.answerConflict(1, LocalDate(2026, 11, 4), going: true));
       await tester.pumpAndSettle();
       expect(find.text(question), findsNothing);
     });
@@ -298,5 +299,137 @@ void main() {
     await tester.ensureVisible(find.text('Oprește copia automată'));
     await tap(tester, find.text('Oprește copia automată'));
     expect(store.backupStatus.value.uri, isNull);
+  });
+
+  group('two sports', () {
+    const morning = Slot(LocalTime(7, 0), LocalTime(8, 0));
+    late int judo;
+    setUp(() async {
+      judo = await store.addActivity('Judo', LocalDate(2026, 11, 2), {DateTime.monday: morning, DateTime.wednesday: morning});
+    });
+
+    Entry? judoOn(int day) => store.activity(judo)!.entryOn(LocalDate(2026, 11, day));
+    Finder onDay(int day) => find.byKey(ValueKey(LocalDate(2026, 11, day)));
+
+    testWidgets('are asked about separately, each by name and after its own hour', (tester) async {
+      await start(tester, DateTime(2026, 11, 2, 9));
+      expect(find.text('Ai fost azi la Judo?'), findsOneWidget);
+      expect(find.text('Azi ai Aikido'), findsOneWidget);
+      expect(find.text('Te întreb cum a fost după ora 21:00.'), findsOneWidget);
+
+      await tap(tester, find.text('Am fost'));
+      expect(judoOn(2)?.status, Status.present);
+      expect(entry(2), isNull);
+      expect(find.text('Ai fost azi la Judo?'), findsNothing);
+      // Its own statistics.
+      expect(find.text('100%'), findsNWidgets(2));
+      expect(find.text('0%'), findsNWidgets(2));
+    });
+
+    testWidgets('share a calendar day in stripes, answered one by one', (tester) async {
+      await start(tester, DateTime(2026, 11, 4, 22));
+      await tap(tester, find.text('Calendar'));
+      await tap(tester, onDay(2));
+      await tap(tester, find.byKey(const ValueKey('present-1')));
+      await tap(tester, find.byKey(ValueKey('absent-$judo')));
+      await tap(tester, find.text('Gata'));
+
+      final cell = tester.widget<DayCell>(onDay(2));
+      expect(cell.sports.map((s) => s.fill), [presentColor, absentColor]);
+      // Friday is Aikido's alone.
+      expect(tester.widget<DayCell>(onDay(6)).sports.length, 1);
+      expect(find.textContaining('de la stânga la dreapta: Aikido, Judo'), findsOneWidget);
+      expect(find.text('Pe luni în 2026 · Judo'), findsOneWidget);
+
+      await tap(tester, find.byKey(ValueKey('filter-$judo')));
+      expect(tester.widget<DayCell>(onDay(2)).sports.single.fill, absentColor);
+      expect(tester.widget<DayCell>(onDay(6)).sports, isEmpty);
+      expect(find.text('Pe luni în 2026'), findsOneWidget);
+    });
+
+    testWidgets('a vacation covers both unless one is unticked', (tester) async {
+      await start(tester, DateTime(2026, 11, 4, 10));
+      await tap(tester, find.byType(FloatingActionButton));
+      await tap(tester, find.widgetWithText(FilterChip, 'Vacanță'));
+      await tap(tester, find.text('Salvează'));
+      expect(entry(4)?.kind, Kind.vacation);
+      expect(judoOn(4)?.kind, Kind.vacation);
+
+      await tap(tester, find.text('Calendar'));
+      await tap(tester, onDay(4));
+      await tap(tester, find.text('Șterge vacanța la toate'));
+      expect(entry(4), isNull);
+      expect(judoOn(4), isNull);
+
+      await tap(tester, find.byType(FloatingActionButton));
+      await tap(tester, find.widgetWithText(FilterChip, 'Vacanță'));
+      await tap(tester, find.byKey(const ValueKey('away-1')));
+      await tap(tester, find.text('Salvează'));
+      expect(entry(4), isNull);
+      expect(judoOn(4)?.kind, Kind.vacation);
+    });
+
+    testWidgets('an event goes to the chosen sport', (tester) async {
+      await start(tester, DateTime(2026, 11, 4, 10));
+      await tap(tester, find.byType(FloatingActionButton));
+      await tap(tester, find.byKey(ValueKey('sport-$judo')));
+      await tester.enterText(find.byType(TextField), 'Cupa');
+      await tester.pump();
+      await tap(tester, find.text('Salvează'));
+      expect(judoOn(4)?.title, 'Cupa');
+      expect(entry(4), isNull);
+    });
+
+    testWidgets('one is archived, resumed and deleted from settings', (tester) async {
+      await start(tester, DateTime(2026, 11, 4, 10));
+      await tap(tester, find.text('Setări'));
+      Future<void> menu(String item) async {
+        await tester.ensureVisible(find.byTooltip('Opțiuni pentru Judo'));
+        await tap(tester, find.byTooltip('Opțiuni pentru Judo'));
+        await tap(tester, find.text(item));
+      }
+
+      await menu('Arhivează');
+      await tap(tester, find.widgetWithText(TextButton, 'Arhivează'));
+      expect(store.activity(judo)!.archived, isTrue);
+      expect(reminders.scheduled, 1);
+
+      await tester.ensureVisible(find.text('Reia activitatea'));
+      await tap(tester, find.text('Reia activitatea'));
+      expect(find.text('Reia „Judo”'), findsOneWidget);
+      await tap(tester, find.text('Salvează'));
+      expect(store.activity(judo)!.archived, isFalse);
+      expect(store.activity(judo)!.program.slotOn(LocalDate(2026, 11, 9)), morning);
+
+      // The copy is offered first; a copy that isn't made keeps the sport.
+      await menu('Șterge');
+      await tap(tester, find.text('Șterge definitiv'));
+      expect(files.saved, contains('"Judo"'));
+      expect(store.activity(judo), isNull);
+      // The last one can't be deleted.
+      await tap(tester, find.byTooltip('Opțiuni pentru Aikido'));
+      expect(find.text('Șterge'), findsNothing);
+    });
+  });
+
+  testWidgets('a sport is added with a new name, its days and a start date', (tester) async {
+    await start(tester, DateTime(2026, 11, 4, 10));
+    await tap(tester, find.text('Setări'));
+    await tester.ensureVisible(find.text('Adaugă sport'));
+    await tap(tester, find.text('Adaugă sport'));
+    TextButton save() => tester.widget<TextButton>(find.widgetWithText(TextButton, 'Salvează'));
+    await tap(tester, find.byKey(const ValueKey('day-2')));
+    expect(save().onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'aikido');
+    await tester.pump();
+    expect(find.text('Ai deja un sport cu numele ăsta.'), findsOneWidget);
+    expect(save().onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Yoga');
+    await tester.pump();
+    await tap(tester, find.text('Salvează'));
+    final yoga = store.activities.value.last;
+    expect((yoga.name, yoga.trackingStart), ('Yoga', LocalDate(2026, 11, 4)));
+    expect(yoga.program.periods.single.days.keys, [2]);
+    expect(reminders.scheduled, 1);
   });
 }

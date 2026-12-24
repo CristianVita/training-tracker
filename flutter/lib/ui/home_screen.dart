@@ -3,36 +3,64 @@ import 'package:flutter/material.dart';
 
 import '../data/store.dart';
 import '../domain/schedule.dart';
+import '../reminder/planning.dart';
 import 'theme.dart';
 
 class HomeScreen extends StatelessWidget {
   final Store store;
   final DateTime now;
 
-  /// Today's "are you still going?", if it waits for an answer.
-  final String? conflict;
-  final ValueChanged<bool> onConflictAnswer;
+  /// Today's "are you still going?" questions that wait for an answer, by sport.
+  final List<(int, String)> conflicts;
+  final void Function(int activity, bool going) onConflictAnswer;
 
   const HomeScreen({
     super.key,
     required this.store,
     required this.now,
-    this.conflict,
+    this.conflicts = const [],
     required this.onConflictAnswer,
   });
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final entries = store.entries.value;
+    final activities = store.activities.value;
+    final active = activities.where((a) => !a.archived).toList();
     final today = LocalDate.fromDateTime(now);
-    final program = store.program.value;
-    final due = Schedule.due(entries, store.trackingStart, now, store.reminderTime, program);
-    // Today's session, while it is still too early to ask about it.
-    final laterToday = Schedule.pending(entries, store.trackingStart, today, program)
-        .where((q) => q.date == today && !due.contains(q))
-        .firstOrNull;
-    final upcoming = Schedule.upcomingEvents(entries, today);
+    String? name(Activity a) => sportName(a, activities);
+
+    final due = [
+      for (final a in active)
+        for (final q in Schedule.dueFor(a, now, store.reminderTime)) (a, q),
+    ]..sort((x, y) => x.$2.date.compareTo(y.$2.date));
+    // Today's sessions, while it is still too early to ask about them.
+    final laterToday = [
+      for (final a in active)
+        for (final q in Schedule.pending(a.entries, a.trackingStart, today, a.program))
+          if (q.date == today && !due.contains((a, q))) (a, q),
+    ]..sort((x, y) => Schedule.questionTimeOn(today, store.reminderTime, x.$1.program)
+        .compareTo(Schedule.questionTimeOn(today, store.reminderTime, y.$1.program)));
+    final next = [
+      for (final a in active)
+        if (Schedule.nextTraining(a.entries, today, a.program) case final date?) (a, date),
+    ]..sort((x, y) => x.$2.compareTo(y.$2));
+    final upcoming = [
+      for (final a in active)
+        for (final event in Schedule.upcomingEvents(a.entries, today)) (a, event),
+    ]..sort((x, y) => x.$2.date.compareTo(y.$2.date));
+
+    String laterTitle(Activity a, Question q) {
+      if (q.title == null) return 'Azi ai ${name(a) ?? 'antrenament'}';
+      return name(a) == null ? 'Azi: ${q.title}' : 'Azi: ${q.title} (${a.name})';
+    }
+
+    String upToDate() {
+      if (next.isEmpty) return active.isEmpty ? 'Niciun sport activ. Poți relua unul din Setări.' : '';
+      final (a, date) = next.first;
+      final sport = name(a);
+      return 'Următorul antrenament: ${sport == null ? '' : '$sport, '}${formatDay(date)}';
+    }
 
     return ListView(
       // The bottom space keeps the last rows clear of the add button.
@@ -44,49 +72,69 @@ class HomeScreen extends StatelessWidget {
           const Text('Copia automată nu s-a salvat. Verifică în Setări.', style: TextStyle(color: absentColor)),
           const SizedBox(height: 16),
         ],
-        if (conflict != null) ...[
-          _ConflictCard(text: conflict!, onAnswer: onConflictAnswer),
+        for (final (activity, question) in conflicts) ...[
+          _ConflictCard(
+            key: ValueKey('conflict-$activity'),
+            text: question,
+            onAnswer: (going) => onConflictAnswer(activity, going),
+          ),
           const SizedBox(height: 16),
         ],
-        for (final question in due) ...[
+        for (final (a, question) in due) ...[
           _QuestionCard(
-            key: ValueKey(question.date),
+            key: ValueKey((a.id, question.date)),
             question: question,
+            sport: name(a),
             today: today,
-            onAnswer: (status) => store.setStatus(question.date, status),
+            onAnswer: (status) => store.setStatus(a.id, question.date, status),
           ),
           const SizedBox(height: 16),
         ],
-        if (laterToday != null) ...[
+        for (final (a, question) in laterToday) ...[
           _InfoCard(
-            title: laterToday.title != null ? 'Azi: ${laterToday.title}' : 'Azi ai antrenament',
-            body: 'Te întreb cum a fost după ora ${Schedule.questionTimeOn(today, store.reminderTime, program)}.',
-          ),
-          const SizedBox(height: 16),
-        ] else if (due.isEmpty) ...[
-          _InfoCard(
-            title: 'Ești la zi',
-            body: 'Următorul antrenament: ${formatDay(Schedule.nextTraining(entries, today, program))}',
+            title: laterTitle(a, question),
+            body: 'Te întreb cum a fost după ora ${Schedule.questionTimeOn(today, store.reminderTime, a.program)}.',
           ),
           const SizedBox(height: 16),
         ],
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              Expanded(child: _StatCard('Luna asta', Schedule.monthStats(entries, YearMonth(today.year, today.month), program))),
-              Expanded(child: _StatCard('În ${today.year}', Schedule.yearStats(entries, today.year, program))),
-            ],
+        if (laterToday.isEmpty && due.isEmpty) ...[
+          _InfoCard(title: 'Ești la zi', body: upToDate()),
+          const SizedBox(height: 16),
+        ],
+        for (final (i, a) in active.indexed) ...[
+          if (name(a) != null) ...[
+            if (i > 0) const SizedBox(height: 16),
+            Text(a.name, style: text.titleMedium),
+            const SizedBox(height: 8),
+          ],
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: _StatCard(
+                    'Luna asta',
+                    Schedule.monthStats(a.entries, YearMonth(today.year, today.month), a.program, since: a.since),
+                  ),
+                ),
+                Expanded(
+                  child: _StatCard(
+                    'În ${today.year}',
+                    Schedule.yearStats(a.entries, today.year, a.program, since: a.since),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
         if (upcoming.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text('Urmează', style: text.titleMedium),
-          for (final event in upcoming) ...[
+          for (final (a, event) in upcoming) ...[
             const SizedBox(height: 16),
             Text(event.title ?? '', style: const TextStyle(fontWeight: FontWeight.w500)),
-            Text(formatDay(event.date), style: text.bodySmall),
+            Text('${formatDay(event.date)}${name(a) == null ? '' : ' · ${a.name}'}', style: text.bodySmall),
           ],
         ],
       ],
@@ -117,10 +165,11 @@ class _InfoCard extends StatelessWidget {
 
 class _QuestionCard extends StatelessWidget {
   final Question question;
+  final String? sport;
   final LocalDate today;
   final ValueChanged<Status> onAnswer;
 
-  const _QuestionCard({super.key, required this.question, required this.today, required this.onAnswer});
+  const _QuestionCard({super.key, required this.question, this.sport, required this.today, required this.onAnswer});
 
   @override
   Widget build(BuildContext context) {
@@ -144,7 +193,7 @@ class _QuestionCard extends StatelessWidget {
               Text('Ieri', style: text.labelLarge),
               const SizedBox(height: 12),
             ],
-            Text(question.text(today), style: text.titleMedium),
+            Text(question.text(today, sport: sport), style: text.titleMedium),
             const SizedBox(height: 12),
             Row(
               spacing: 8,
@@ -166,7 +215,7 @@ class _ConflictCard extends StatelessWidget {
   final String text;
   final ValueChanged<bool> onAnswer;
 
-  const _ConflictCard({required this.text, required this.onAnswer});
+  const _ConflictCard({super.key, required this.text, required this.onAnswer});
 
   @override
   Widget build(BuildContext context) {

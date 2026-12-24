@@ -39,10 +39,10 @@ class NoReminders implements Reminders {
 /// The port by which the background isolates tell the open app that they changed the database.
 const storeChangedPort = 'store-changed';
 
-const _questionId = 1;
-const _conflictId = 2;
-const _plannedQuestionIds = 100;
-const _plannedConflictIds = 200;
+const _plannedIds = 100;
+
+/// iOS keeps at most 64 pending notifications per app.
+const _plannedLimit = 60;
 
 const _refreshAlarm = 1;
 const _questionAlarm = 3;
@@ -98,14 +98,16 @@ Future<void> onNotificationAnswer(NotificationResponse response) async {
   if (action == null || payload == null) return;
   final store = await _background();
   final reminders = PhoneReminders(store);
-  final date = LocalDate.parse(payload);
+  final (activity, date) = parsePayload(payload);
+  // The sport may have been deleted since.
+  if (store.activity(activity) == null) return;
   if (action == _go || action == _skip) {
-    await store.answerConflict(date, going: action == _go);
-    await _plugin.cancel(id: response.id ?? _conflictId);
+    await store.answerConflict(activity, date, going: action == _go);
+    await _plugin.cancel(id: response.id ?? conflictId(activity));
     await reminders.syncActive();
   } else if (action == _present || action == _absent) {
-    await store.setStatus(date, action == _present ? Status.present : Status.absent);
-    await (Platform.isAndroid ? reminders._showNext() : reminders.syncActive());
+    await store.setStatus(activity, date, action == _present ? Status.present : Status.absent);
+    await (Platform.isAndroid ? reminders._showNext(only: activity) : reminders.syncActive());
   }
   IsolateNameServer.lookupPortByName(storeChangedPort)?.send(null);
 }
@@ -171,10 +173,11 @@ class PhoneReminders implements Reminders {
     if (!Platform.isAndroid) return _plan();
     // Arming the next alarm replaces one that is late, so what it had to show goes out now.
     final now = DateTime.now();
-    if (missedQuestion(now, store.reminderTime, store.program.value, store.askedOn)) await _showNext();
-    await _arm(_questionAlarm, nextQuestionTime(now, store.reminderTime, store.program.value));
-    if (store.calendarCheck) {
-      await _arm(_conflictAlarm, nextConflictCheck(now, store.program.value));
+    if (missedQuestion(now, store.reminderTime, store.activities.value, store.askedAt)) await _showNext();
+    await _arm(_questionAlarm, nextQuestionTime(now, store.reminderTime, store.activities.value));
+    final check = store.calendarCheck ? nextConflictCheck(now, store.activities.value) : null;
+    if (check != null) {
+      await _arm(_conflictAlarm, check);
     } else {
       await const Phone().cancelAlarm(_conflictAlarm);
     }
@@ -183,13 +186,27 @@ class PhoneReminders implements Reminders {
   @override
   Future<void> syncActive() async {
     if (!Platform.isAndroid) return _plan();
-    final active = await _plugin.getActiveNotifications();
-    if (active.any((n) => n.id == _questionId)) await _showNext();
     final today = LocalDate.fromDateTime(DateTime.now());
-    if (!store.calendarCheck ||
-        store.conflictAnsweredOn.value == today ||
-        !Schedule.checksCalendar(store.entries.value, today, store.program.value)) {
-      await _plugin.cancel(id: _conflictId);
+    for (final shown in await _plugin.getActiveNotifications()) {
+      final id = shown.id;
+      if (id == null) continue;
+      if (questionActivity(id) case final sport?) {
+        final activity = store.activity(sport);
+        if (activity == null) {
+          await _plugin.cancel(id: id);
+        } else {
+          await _showQuestion(activity, alert: false);
+        }
+      } else if (conflictActivity(id) case final sport?) {
+        final activity = store.activity(sport);
+        if (!store.calendarCheck ||
+            activity == null ||
+            activity.archived ||
+            activity.conflictAnsweredOn == today ||
+            !Schedule.checksCalendar(activity.entries, today, activity.program)) {
+          await _plugin.cancel(id: id);
+        }
+      }
     }
   }
 
@@ -197,44 +214,75 @@ class PhoneReminders implements Reminders {
   Future<void> _arm(int id, DateTime at) =>
       const Phone().setAlarm(id, at, library: 'package:antrenamente/reminder/reminders.dart', function: 'onAlarm');
 
-  /// Asks the oldest open question, or clears the notification when nothing is due.
-  Future<void> _showNext() async {
+  /// Asks the oldest open question of each sport, or of [only] that one. A notification rings when
+  /// there is news; otherwise one already on screen is just brought up to date.
+  Future<void> _showNext({int? only}) async {
     final now = DateTime.now();
-    await store.setAskedOn(lastQuestionDay(now, store.reminderTime, store.program.value));
-    final due = Schedule.due(
-        store.entries.value, store.trackingStart, now, store.reminderTime, store.program.value);
-    if (due.isEmpty) return _plugin.cancel(id: _questionId);
+    final since = store.askedAt;
+    final shown = {for (final n in await _plugin.getActiveNotifications()) n.id};
+    for (final activity in store.activities.value) {
+      if (only != null) {
+        if (activity.id == only) await _showQuestion(activity, alert: true);
+      } else if (newsSince(activity, since, now, store.reminderTime)) {
+        await _showQuestion(activity, alert: true);
+      } else if (shown.contains(questionId(activity.id))) {
+        await _showQuestion(activity, alert: false);
+      }
+    }
+    if (only == null) await store.setAskedAt(now);
+  }
+
+  /// The oldest open question of [activity], or nothing when none is due.
+  Future<void> _showQuestion(Activity activity, {required bool alert}) async {
+    final now = DateTime.now();
+    final id = questionId(activity.id);
+    final due = Schedule.dueFor(activity, now, store.reminderTime);
+    if (due.isEmpty) return _plugin.cancel(id: id);
     final question = due.first;
     final today = LocalDate.fromDateTime(now);
     if (question.date == today) {
       await _arm(_refreshAlarm, today.plusDays(1).atTime(const LocalTime(0, 1)));
     }
-    final text = question.text(today);
+    final text = question.text(today, sport: sportName(activity, store.activities.value));
     await _plugin.show(
-      id: _questionId,
+      id: id,
       title: _title,
       body: text,
-      notificationDetails: _details(text, _questionCategory, const {_present: 'Am fost', _absent: 'N-am fost'}),
-      payload: question.date.toString(),
+      notificationDetails:
+          _details(text, _questionCategory, const {_present: 'Am fost', _absent: 'N-am fost'}, alert: alert),
+      payload: payloadFor(activity.id, question.date),
     );
   }
 
-  /// Asks whether the user still goes to today's training when the calendar has a clashing event.
+  /// For each sport whose check time has come, asks whether the user still goes to today's training
+  /// when the calendar has a clashing event.
   Future<void> _checkConflicts() async {
     final now = DateTime.now();
     final today = LocalDate.fromDateTime(now);
     if (!store.calendarCheck) return;
-    // A late alarm is useless once training has started, which this also covers.
-    final text = Schedule.conflictToAsk(store.entries.value, await deviceCalendarEvents(today), now,
-        store.program.value, store.conflictAnsweredOn.value);
-    if (text == null) return;
-    await _plugin.show(
-      id: _conflictId,
-      title: _title,
-      body: text,
-      notificationDetails: _details(text, _conflictCategory, const {_go: 'Merg', _skip: 'Nu merg'}),
-      payload: today.toString(),
-    );
+    final last = store.conflictCheckedAt;
+    final since = last == null || last.isAfter(now) ? null : last;
+    final events = await deviceCalendarEvents(today);
+    for (final activity in store.activities.value) {
+      final slot = activity.program.slotOn(today);
+      if (activity.archived || slot == null) continue;
+      final at = today.atTime(Schedule.conflictCheckTime(slot));
+      // Not its time yet, or already checked by an earlier alarm.
+      if (at.isAfter(now) || (since != null && !at.isAfter(since))) continue;
+      // A late alarm is useless once training has started, which this also covers.
+      final text = Schedule.conflictToAsk(
+          activity.entries, events, now, activity.program, activity.conflictAnsweredOn,
+          sport: sportName(activity, store.activities.value));
+      if (text == null) continue;
+      await _plugin.show(
+        id: conflictId(activity.id),
+        title: _title,
+        body: text,
+        notificationDetails: _details(text, _conflictCategory, const {_go: 'Merg', _skip: 'Nu merg'}),
+        payload: payloadFor(activity.id, today),
+      );
+    }
+    await store.setConflictCheckedAt(now);
   }
 
   static Future<void> _planning = Future.value();
@@ -246,23 +294,33 @@ class PhoneReminders implements Reminders {
   Future<void> _planNow() async {
     await _plugin.cancelAll();
     final now = DateTime.now();
-    final program = store.program.value;
-    final questions =
-        plannedQuestions(store.entries.value, store.trackingStart, now, store.reminderTime, program);
-    for (final (i, planned) in questions.indexed) {
-      await _planOne(_plannedQuestionIds + i, planned, _questionCategory);
+    final activities = store.activities.value;
+    final planned = [
+      for (final p in plannedQuestions(activities, now, store.reminderTime)) (p, _questionCategory),
+      if (store.calendarCheck)
+        for (final p in await _plannedConflicts(activities, now)) (p, _conflictCategory),
+    ]..sort((a, b) => a.$1.at.compareTo(b.$1.at));
+    for (final (i, (notification, category)) in planned.take(_plannedLimit).indexed) {
+      await _planOne(_plannedIds + i, notification, category);
     }
-    if (!store.calendarCheck) return;
-    final days = plannedCheckDays(store.entries.value, now, program);
-    for (final (i, day) in days.indexed) {
-      if (day == store.conflictAnsweredOn.value) continue;
-      final slot = program.slotOn(day)!;
-      final conflicts = Schedule.conflicts(await deviceCalendarEvents(day), day, slot);
-      if (conflicts.isEmpty) continue;
-      final at = day.atTime(Schedule.conflictCheckTime(slot));
-      final planned = Planned(at, day, Schedule.conflictQuestion(conflicts, day));
-      await _planOne(_plannedConflictIds + i, planned, _conflictCategory);
+  }
+
+  Future<List<Planned>> _plannedConflicts(List<Activity> activities, DateTime now) async {
+    final events = <LocalDate, List<CalendarEvent>>{};
+    final planned = <Planned>[];
+    for (final activity in activities) {
+      if (activity.archived) continue;
+      for (final day in plannedCheckDays(activity, now)) {
+        if (day == activity.conflictAnsweredOn) continue;
+        final slot = activity.program.slotOn(day)!;
+        final conflicts = Schedule.conflicts(events[day] ??= await deviceCalendarEvents(day), day, slot);
+        if (conflicts.isEmpty) continue;
+        final at = day.atTime(Schedule.conflictCheckTime(slot));
+        final text = Schedule.conflictQuestion(conflicts, day, sport: sportName(activity, activities));
+        planned.add(Planned(at, activity.id, day, text));
+      }
     }
+    return planned;
   }
 
   Future<void> _planOne(int id, Planned planned, String category) => _plugin.zonedSchedule(
@@ -273,15 +331,17 @@ class PhoneReminders implements Reminders {
         scheduledDate: tz.TZDateTime.from(planned.at, tz.UTC),
         notificationDetails: NotificationDetails(iOS: DarwinNotificationDetails(categoryIdentifier: category)),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: planned.date.toString(),
+        payload: payloadFor(planned.activity, planned.date),
       );
 
-  NotificationDetails _details(String text, String category, Map<String, String> actions) => NotificationDetails(
+  NotificationDetails _details(String text, String category, Map<String, String> actions, {bool alert = true}) =>
+      NotificationDetails(
         android: AndroidNotificationDetails(
           'questions',
           'Întrebări despre antrenamente',
           importance: Importance.high,
           priority: Priority.high,
+          onlyAlertOnce: !alert,
           category: AndroidNotificationCategory.reminder,
           styleInformation: BigTextStyleInformation(text),
           actions: [for (final MapEntry(:key, :value) in actions.entries) AndroidNotificationAction(key, value)],

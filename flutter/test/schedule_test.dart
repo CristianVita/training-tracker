@@ -241,9 +241,9 @@ void main() {
           Schedule.stats([answered(wed)], start, sun, program).scheduled);
     });
 
-    test('asks at the reminder time, or later when the training ends later', () {
+    test('asks when the training ends, and at the reminder time only on days without one', () {
       const reminder = LocalTime(21, 0);
-      expect(Schedule.questionTimeOn(tue, reminder, changed), reminder);
+      expect(Schedule.questionTimeOn(tue, reminder, changed), const LocalTime(10, 30));
       expect(Schedule.questionTimeOn(thu.plusDays(7), reminder, changed), const LocalTime(22, 0));
       expect(Schedule.questionTimeOn(sat.plusDays(7), reminder, changed), reminder);
       final day = thu.plusDays(7);
@@ -284,9 +284,53 @@ void main() {
     });
 
     test('a period without days or with reversed hours is refused', () {
-      expect(() => program.withPeriod(mon, {}), throwsFormatException);
+      // Only the first period needs days; a later one without any is a pause.
+      expect(() => Program([const Period(null, {})]), throwsFormatException);
+      expect(program.withPeriod(mon, {}).isPaused, isTrue);
       expect(() => program.withPeriod(mon, {1: const Slot(LocalTime(21, 0), LocalTime(21, 0))}), throwsFormatException);
       expect(() => LocalTime.parse('24:00'), throwsFormatException);
+    });
+  });
+
+  group('several sports', () {
+    test('a question and a clash name the sport', () {
+      expect(Question(fri, Kind.training, null).text(fri, sport: 'Judo'), 'Ai fost azi la Judo?');
+      expect(Question(fri, Kind.training, null).text(sat, sport: 'Judo'), 'Ai fost la Judo vineri, 6 noiembrie?');
+      expect(Question(sat, Kind.stage, 'Stagiu').text(sat, sport: 'Judo'), 'Ai fost azi la „Stagiu” (Judo)?');
+      expect(Schedule.conflictQuestion([event('Cină', '20:00', '21:00')], mon, sport: 'Judo'),
+          'Ai „Cină” la 20:00. Mai mergi la Judo azi?');
+    });
+
+    test('an archived sport has no training and asks nothing, until resumed', () {
+      final paused = program.paused(thu);
+      expect(paused.isPaused, isTrue);
+      expect(paused.isTrainingDay(wed), isTrue);
+      expect(paused.isTrainingDay(fri), isFalse);
+      expect(Schedule.nextTraining([], wed, paused), isNull);
+      expect(Schedule.nextTraining([], mon.plusDays(30), paused), isNull);
+      expect(paused.periods.last.describe(), 'Pauză');
+
+      final activity = Activity(id: 1, name: 'Aikido', trackingStart: start, program: paused);
+      expect(Schedule.dueFor(activity, mon.atTime(const LocalTime(23, 0)), const LocalTime(21, 0)), isEmpty);
+
+      final resumed = paused.resumed(mon);
+      expect(resumed.isPaused, isFalse);
+      expect(resumed.isTrainingDay(fri), isFalse);
+      expect(resumed.slotOn(mon), usual);
+      // Resumed the day it was archived: as if it never was.
+      expect(paused.resumed(thu), program);
+    });
+
+    test('archiving drops what was planned after it', () {
+      final later = program.withPeriod(mon, {DateTime.tuesday: usual});
+      final paused = later.paused(thu);
+      expect(paused.periods.map((p) => p.from), [null, thu]);
+    });
+
+    test('a sport added later is not counted before the day it was added', () {
+      final added = mon.plusDays(21); // 30 November: one session left in the month
+      expect(Schedule.monthStats([], const YearMonth(2026, 11), program, since: added).scheduled, 1);
+      expect(Schedule.monthStats([], const YearMonth(2026, 10), program, since: added).scheduled, 0);
     });
   });
 
