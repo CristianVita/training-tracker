@@ -4,7 +4,7 @@ Aplicația nu e în App Store. Se instalează cu [SideStore](https://docs.sidest
 
 ## Fișierul aplicației
 
-Descarcă [antrenamente-aikido.ipa](https://github.com/CristianVita/training-tracker/releases/download/ios-test-5/antrenamente-aikido.ipa) direct pe iPhone; nu e nevoie de cont GitHub. Istoricul începe din ziua instalării.
+Descarcă [antrenamente-aikido.ipa](https://github.com/CristianVita/training-tracker/releases/download/ios-test-6/antrenamente-aikido.ipa) direct pe iPhone; nu e nevoie de cont GitHub. Istoricul începe din ziua instalării.
 
 ## O singură dată
 
