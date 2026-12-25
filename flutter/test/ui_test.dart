@@ -222,6 +222,19 @@ void main() {
     expect(reminders.scheduled, 2);
   });
 
+  testWidgets('the length of a session moves the end of every ticked day', (tester) async {
+    await start(tester, DateTime(2026, 11, 4, 10));
+    await tap(tester, find.text('Setări'));
+    await tester.ensureVisible(find.text('Schimbă programul'));
+    await tap(tester, find.text('Schimbă programul'));
+
+    await tester.enterText(find.byKey(const ValueKey('duration')), '90');
+    await tester.pump();
+    expect(find.text('21:30'), findsNWidgets(3));
+    await tap(tester, find.text('Salvează'));
+    expect(store.activity(1)!.program.slotOn(LocalDate(2026, 11, 9)), const Slot(LocalTime(20, 0), LocalTime(21, 30)));
+  });
+
   group('a clashing event', () {
     const question = 'Ai „Ședință” la 20:00. Mai mergi la antrenament azi?';
     setUp(() async {
@@ -420,11 +433,11 @@ void main() {
     TextButton save() => tester.widget<TextButton>(find.widgetWithText(TextButton, 'Salvează'));
     await tap(tester, find.byKey(const ValueKey('day-2')));
     expect(save().onPressed, isNull);
-    await tester.enterText(find.byType(TextField), 'aikido');
+    await tester.enterText(find.widgetWithText(TextField, 'Numele sportului'), 'aikido');
     await tester.pump();
     expect(find.text('Ai deja un sport cu numele ăsta.'), findsOneWidget);
     expect(save().onPressed, isNull);
-    await tester.enterText(find.byType(TextField), 'Yoga');
+    await tester.enterText(find.widgetWithText(TextField, 'Numele sportului'), 'Yoga');
     await tester.pump();
     await tap(tester, find.text('Salvează'));
     final yoga = store.activities.value.last;

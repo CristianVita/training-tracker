@@ -351,4 +351,13 @@ void main() {
     expect(formatMonthName(LocalDate(2026, 3, 1)), 'Martie');
     expect(formatDay(LocalDate(2026, 12, 7)), 'luni, 7 decembrie');
   });
+
+  test('the other end of a session follows from its length and stays within the day', () {
+    expect(Slot.starting(const LocalTime(20, 0), 90), const Slot(LocalTime(20, 0), LocalTime(21, 30)));
+    expect(Slot.starting(const LocalTime(23, 30), 60), const Slot(LocalTime(23, 30), LocalTime(23, 59)));
+    expect(Slot.starting(const LocalTime(23, 59), 60), const Slot(LocalTime(23, 58), LocalTime(23, 59)));
+    expect(Slot.ending(const LocalTime(17, 0), 60), const Slot(LocalTime(16, 0), LocalTime(17, 0)));
+    expect(Slot.ending(const LocalTime(0, 30), 60), const Slot(LocalTime(0, 0), LocalTime(0, 30)));
+    expect(Slot.ending(const LocalTime(0, 0), 60), const Slot(LocalTime(0, 0), LocalTime(1, 0)));
+  });
 }

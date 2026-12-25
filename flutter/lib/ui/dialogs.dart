@@ -1,5 +1,6 @@
 // Port of the Kotlin app's ui/Dialogs.kt.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/store.dart';
 import '../domain/schedule.dart';
@@ -302,10 +303,26 @@ class _ProgramDialogState extends State<ProgramDialog> {
   late LocalDate _from = widget.today;
   final _name = TextEditingController();
 
+  /// How long a training takes: the other end of a day's hours follows from it.
+  late int _minutes = _days.isEmpty ? 60 : _days[(_days.keys.toList()..sort()).first]!.minutes;
+  late final _duration = TextEditingController(text: '$_minutes');
+
   @override
   void dispose() {
     _name.dispose();
+    _duration.dispose();
     super.dispose();
+  }
+
+  /// Every ticked day keeps its start and gets the new length. A field being typed in, empty or
+  /// zero, changes nothing.
+  void _setDuration(String text) {
+    final minutes = int.tryParse(text) ?? 0;
+    if (minutes <= 0) return;
+    setState(() {
+      _minutes = minutes;
+      _days.updateAll((day, slot) => Slot.starting(slot.start, minutes));
+    });
   }
 
   /// A newly ticked day gets the hours of the first ticked one.
@@ -314,7 +331,9 @@ class _ProgramDialogState extends State<ProgramDialog> {
           _days.remove(day);
         } else {
           final ticked = _days.keys.toList()..sort();
-          _days[day] = ticked.isEmpty ? Program.standard.periods.first.days.values.first : _days[ticked.first]!;
+          _days[day] = ticked.isEmpty
+              ? Slot.starting(Program.standard.periods.first.days.values.first.start, _minutes)
+              : _days[ticked.first]!;
         }
       });
 
@@ -333,13 +352,11 @@ class _ProgramDialogState extends State<ProgramDialog> {
     if (picked == null) return;
     final time = LocalTime(picked.hour, picked.minute);
     setState(() {
-      if (!start) {
-        _days[day] = Slot(slot.start, time);
-      } else if (time.isBefore(slot.end)) {
-        _days[day] = Slot(time, slot.end);
+      if (start) {
+        _days[day] = Slot.starting(time, _minutes);
       } else {
-        // Moved past the end: keep an hour of training, without crossing midnight.
-        _days[day] = Slot(time, time.hour == 23 ? const LocalTime(23, 59) : LocalTime(time.hour + 1, time.minute));
+        // An end before the start moves the start.
+        _days[day] = slot.start.isBefore(time) ? Slot(slot.start, time) : Slot.ending(time, _minutes);
       }
     });
   }
@@ -359,11 +376,7 @@ class _ProgramDialogState extends State<ProgramDialog> {
   @override
   Widget build(BuildContext context) {
     final activity = _activity;
-    final error = _days.isEmpty
-        ? 'Alege cel puțin o zi.'
-        : _days.values.any((slot) => !slot.isValid)
-            ? 'Ora de sfârșit trebuie să fie după cea de început.'
-            : null;
+    final error = _days.isEmpty ? 'Alege cel puțin o zi.' : null;
 
     Widget time(int day, LocalTime value, {required bool start}) => TextButton(
           key: ValueKey('${start ? 'start' : 'end'}-$day'),
@@ -402,6 +415,20 @@ class _ProgramDialogState extends State<ProgramDialog> {
                     ),
                   ),
                 ),
+              if (activity == null) const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('duration'),
+                controller: _duration,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
+                decoration: const InputDecoration(
+                  labelText: 'Cât durează o ședință?',
+                  suffixText: 'minute',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: _setDuration,
+              ),
+              const SizedBox(height: 4),
               for (var day = DateTime.monday; day <= DateTime.sunday; day++)
                 Row(
                   children: [

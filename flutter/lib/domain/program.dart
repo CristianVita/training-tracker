@@ -11,6 +11,25 @@ class Slot {
 
   const Slot(this.start, this.end);
 
+  static const _lastMinute = 24 * 60 - 1;
+
+  static LocalTime _time(int minutes) => LocalTime(minutes ~/ 60, minutes % 60);
+
+  /// [minutes] of training from [start], cut short at midnight.
+  factory Slot.starting(LocalTime start, int minutes) {
+    final from = (start.hour * 60 + start.minute).clamp(0, _lastMinute - 1);
+    return Slot(_time(from), _time((from + minutes).clamp(from + 1, _lastMinute)));
+  }
+
+  /// [minutes] of training up to [end], cut short at midnight.
+  factory Slot.ending(LocalTime end, int minutes) {
+    final to = end.hour * 60 + end.minute;
+    if (to == 0) return Slot.starting(end, minutes);
+    return Slot(_time((to - minutes).clamp(0, to - 1)), end);
+  }
+
+  int get minutes => end.hour * 60 + end.minute - (start.hour * 60 + start.minute);
+
   /// Training doesn't run past midnight.
   bool get isValid => start.isBefore(end);
 
