@@ -360,4 +360,25 @@ void main() {
     expect(Slot.ending(const LocalTime(0, 30), 60), const Slot(LocalTime(0, 0), LocalTime(0, 30)));
     expect(Slot.ending(const LocalTime(0, 0), 60), const Slot(LocalTime(0, 0), LocalTime(1, 0)));
   });
+
+  test('trainings that run into each other are one tangle, back to back ones are not', () {
+    Activity sport(int id, int hour, int minute) => Activity(
+          id: id,
+          name: 'S$id',
+          trackingStart: LocalDate(2026, 11, 2),
+          program: Program([
+            Period(null, {1: Slot.starting(LocalTime(hour, minute), 60)}),
+          ]),
+        );
+    final monday = LocalDate(2026, 11, 9);
+    final sports = [sport(1, 20, 0), sport(2, 20, 30), sport(3, 21, 30), sport(4, 9, 0)];
+    expect(Schedule.overlaps(sports, monday).map((g) => [for (final a in g) a.id]), [
+      [1, 2],
+    ]);
+    expect(Schedule.overlapQuestion(Schedule.overlaps(sports, monday).single, monday),
+        'Azi S1 (20:00) și S2 (20:30) se suprapun. La care mergi?');
+    expect(Schedule.openOverlaps(sports, DateTime(2026, 11, 9, 19, 59)), hasLength(1));
+    expect(Schedule.openOverlaps(sports, DateTime(2026, 11, 9, 20)), isEmpty);
+    expect(Schedule.overlaps(sports, LocalDate(2026, 11, 10)), isEmpty);
+  });
 }

@@ -28,6 +28,8 @@ class Slot {
     return Slot(_time((to - minutes).clamp(0, to - 1)), end);
   }
 
+  bool overlaps(Slot other) => start.isBefore(other.end) && other.start.isBefore(end);
+
   int get minutes => end.hour * 60 + end.minute - (start.hour * 60 + start.minute);
 
   /// Training doesn't run past midnight.

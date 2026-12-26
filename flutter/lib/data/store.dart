@@ -222,6 +222,23 @@ class Store {
     }
   }
 
+  /// The answer to two overlapping trainings: nothing is recorded for [chosen], the usual question
+  /// comes after it; each sport at the same hours is an absence.
+  Future<void> chooseSport(int chosen, LocalDate date) async {
+    final slot = activity(chosen)?.program.slotOn(date);
+    if (slot == null) return;
+    final others = [
+      for (final group in Schedule.overlaps(activities.value, date))
+        if (group.any((a) => a.id == chosen))
+          for (final a in group)
+            if (a.id != chosen && a.program.slotOn(date)!.overlaps(slot)) a.id,
+    ];
+    await answerConflict(chosen, date, going: true);
+    for (final id in others) {
+      await setStatus(id, date, Status.absent);
+    }
+  }
+
   /// Records or clears the answer for a day. A plain training row with no answer is removed.
   Future<void> setStatus(int id, LocalDate date, Status? status) async {
     final current = activity(id)?.entryOn(date);

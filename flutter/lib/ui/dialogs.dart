@@ -361,6 +361,15 @@ class _ProgramDialogState extends State<ProgramDialog> {
     });
   }
 
+  /// The ticked days that run into another sport. Allowed: the user chooses on the day.
+  List<String> get _clashes => [
+        for (final day in _days.keys.toList()..sort())
+          for (final other in widget.store.activities.value)
+            if (!other.archived && other.id != widget.activity)
+              if (other.program.periodOn(_from).days[day] case final slot? when slot.overlaps(_days[day]!))
+                '${weekdayName(day)} se suprapune cu ${other.name} (${slot.start}–${slot.end}).',
+      ];
+
   void _save() {
     Navigator.pop(context);
     final activity = _activity;
@@ -416,6 +425,8 @@ class _ProgramDialogState extends State<ProgramDialog> {
                   ),
                 ),
               if (activity == null) const SizedBox(height: 12),
+              // Room for the label, which sits on the border and would be cut off.
+              const SizedBox(height: 8),
               TextField(
                 key: const ValueKey('duration'),
                 controller: _duration,
@@ -446,13 +457,17 @@ class _ProgramDialogState extends State<ProgramDialog> {
                     ],
                   ],
                 ),
+              if (error != null) Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              for (final clash in _clashes) ...[
+                const SizedBox(height: 8),
+                Text(clash, style: TextStyle(color: Theme.of(context).colorScheme.tertiary)),
+              ],
               const SizedBox(height: 12),
               _DateButton('De la', _from, (date) => setState(() => _from = date)),
               const SizedBox(height: 8),
               Text(activity == null
                   ? 'Te întreb despre antrenamente începând cu această dată.'
                   : 'Zilele dinaintea acestei date păstrează programul de până acum.'),
-              if (error != null) Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ),
         ),

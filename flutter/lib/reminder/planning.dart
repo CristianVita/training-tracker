@@ -95,6 +95,23 @@ DateTime? nextConflictCheck(DateTime now, List<Activity> activities) {
   return next;
 }
 
+/// When to ask which of [group] the user goes to: an hour before the first one.
+DateTime overlapTime(List<Activity> group, LocalDate day) =>
+    day.atTime(Schedule.conflictCheckTime(group.first.program.slotOn(day)!));
+
+/// The next overlap to ask about; null when the coming two weeks have none.
+DateTime? nextOverlapCheck(DateTime now, List<Activity> activities) {
+  var day = LocalDate.fromDateTime(now);
+  for (var i = 0; i < 15; i++, day = day.plusDays(1)) {
+    final times = [
+      for (final group in Schedule.overlaps(activities, day))
+        if (overlapTime(group, day).isAfter(now)) overlapTime(group, day),
+    ]..sort();
+    if (times.isNotEmpty) return times.first;
+  }
+  return null;
+}
+
 /// The question to show for each sport on each of the coming days, if nothing is answered until
 /// then: the oldest one open on that day. Soonest first.
 List<Planned> plannedQuestions(
@@ -145,9 +162,14 @@ int? questionActivity(int id) => id == 1
 /// The sport of a calendar notification's [id], or null if it is something else.
 int? conflictActivity(int id) => id == 2
     ? 1
-    : id > 100001
+    : id > 100001 && id < 200000
         ? id - 100000
         : null;
+
+/// One notification per tangle of overlapping sports, numbered after its first one.
+int overlapId(List<Activity> group) => 200000 + group.first.id;
+
+bool isOverlapId(int id) => id > 200000;
 
 /// What a notification carries, so its buttons know what they answer.
 String payloadFor(int activity, LocalDate date) => '$activity|$date';

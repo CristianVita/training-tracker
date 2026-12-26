@@ -14,12 +14,20 @@ class HomeScreen extends StatelessWidget {
   final List<(int, String)> conflicts;
   final void Function(int activity, bool going) onConflictAnswer;
 
+  /// Today's trainings that overlap and wait for a choice.
+  final List<List<Activity>> overlaps;
+  final void Function(int activity) onChooseSport;
+  final void Function(int activity) onCancelTraining;
+
   const HomeScreen({
     super.key,
     required this.store,
     required this.now,
     this.conflicts = const [],
     required this.onConflictAnswer,
+    this.overlaps = const [],
+    required this.onChooseSport,
+    required this.onCancelTraining,
   });
 
   @override
@@ -70,6 +78,10 @@ class HomeScreen extends StatelessWidget {
         const SizedBox(height: 16),
         if (store.backupStatus.value.failed) ...[
           const Text('Copia automată nu s-a salvat. Verifică în Setări.', style: TextStyle(color: absentColor)),
+          const SizedBox(height: 16),
+        ],
+        for (final group in overlaps) ...[
+          _OverlapCard(group: group, today: today, onChoose: onChooseSport, onCancel: onCancelTraining),
           const SizedBox(height: 16),
         ],
         for (final (activity, question) in conflicts) ...[
@@ -204,6 +216,47 @@ class _QuestionCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Center(child: TextButton(onPressed: () => onAnswer(Status.notHeld), child: const Text('Nu s-a ținut'))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OverlapCard extends StatelessWidget {
+  final List<Activity> group;
+  final LocalDate today;
+  final ValueChanged<int> onChoose;
+  final ValueChanged<int> onCancel;
+
+  const _OverlapCard({required this.group, required this.today, required this.onChoose, required this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(Schedule.overlapQuestion(group, today), style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final a in group) FilledButton(onPressed: () => onChoose(a.id), child: Text(a.name)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final a in group)
+                  TextButton(onPressed: () => onCancel(a.id), child: Text('${a.name} nu se ține')),
+              ],
+            ),
           ],
         ),
       ),

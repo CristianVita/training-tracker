@@ -79,6 +79,9 @@ class _ShellState extends State<_Shell> {
   /// Today's "are you still going?", one per sport, while they wait for an answer.
   List<(int, String)> _conflicts = const [];
 
+  /// Today's trainings that overlap and still wait for a choice.
+  List<List<Activity>> _overlaps = const [];
+
   /// To tell when the alarms have to move.
   late Map<int, Program> _programs = _readPrograms();
   int _conflictLookup = 0;
@@ -128,16 +131,19 @@ class _ShellState extends State<_Shell> {
   }
 
   Future<void> _lookForConflict() async {
-    final events = widget.app.calendarEvents;
-    if (events == null) return;
     final store = widget.app.store;
     final lookup = ++_conflictLookup;
     final now = widget.app.clock();
+    final overlaps = Schedule.openOverlaps(store.activities.value, now);
+    if (mounted) setState(() => _overlaps = overlaps);
+    final events = widget.app.calendarEvents;
+    if (events == null) return;
+    final asked = {for (final group in overlaps) for (final a in group) a.id};
     final questions = <(int, String)>[];
     if (store.calendarCheck) {
       final today = await events(LocalDate.fromDateTime(now));
       final activities = store.activities.value;
-      for (final a in activities.where((a) => !a.archived)) {
+      for (final a in activities.where((a) => !a.archived && !asked.contains(a.id))) {
         final question = Schedule.conflictToAsk(a.entries, today, now, a.program, a.conflictAnsweredOn,
             sport: sportName(a, activities));
         if (question != null) questions.add((a.id, question));
@@ -151,6 +157,14 @@ class _ShellState extends State<_Shell> {
     await widget.app.store.answerConflict(activity, LocalDate.fromDateTime(_now), going: going);
   }
 
+  Future<void> _chooseSport(int activity) async {
+    await widget.app.store.chooseSport(activity, LocalDate.fromDateTime(_now));
+  }
+
+  Future<void> _cancelTraining(int activity) async {
+    await widget.app.store.setStatus(activity, LocalDate.fromDateTime(_now), Status.notHeld);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.app.store;
@@ -159,7 +173,15 @@ class _ShellState extends State<_Shell> {
         child: ListenableBuilder(
           listenable: Listenable.merge([store.activities, store.backupStatus]),
           builder: (context, _) => switch (_tab) {
-            0 => HomeScreen(store: store, now: _now, conflicts: _conflicts, onConflictAnswer: _answerConflict),
+            0 => HomeScreen(
+                store: store,
+                now: _now,
+                conflicts: _conflicts,
+                onConflictAnswer: _answerConflict,
+                overlaps: _overlaps,
+                onChooseSport: _chooseSport,
+                onCancelTraining: _cancelTraining,
+              ),
             1 => CalendarScreen(store: store, now: _now),
             _ => SettingsScreen(
                 store: store,

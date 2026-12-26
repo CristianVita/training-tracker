@@ -57,6 +57,11 @@ const _absent = 'absent';
 const _go = 'go';
 const _skip = 'skip';
 
+/// The action of an overlap notification's button, followed by the sport's id. iOS needs its button
+/// titles up front, so there the notification only opens the app.
+const _pick = 'pick:';
+const _overlapCategory = 'overlap';
+
 final _plugin = FlutterLocalNotificationsPlugin();
 
 Future<void> _initializePlugin() async {
@@ -98,6 +103,13 @@ Future<void> onNotificationAnswer(NotificationResponse response) async {
   if (action == null || payload == null) return;
   final store = await _background();
   final reminders = PhoneReminders(store);
+  if (action.startsWith(_pick)) {
+    await store.chooseSport(int.parse(action.substring(_pick.length)), LocalDate.parse(payload));
+    await _plugin.cancel(id: response.id!);
+    await reminders.syncActive();
+    IsolateNameServer.lookupPortByName(storeChangedPort)?.send(null);
+    return;
+  }
   final (activity, date) = parsePayload(payload);
   // The sport may have been deleted since.
   if (store.activity(activity) == null) return;
@@ -175,7 +187,11 @@ class PhoneReminders implements Reminders {
     final now = DateTime.now();
     if (missedQuestion(now, store.reminderTime, store.activities.value, store.askedAt)) await _showNext();
     await _arm(_questionAlarm, nextQuestionTime(now, store.reminderTime, store.activities.value));
-    final check = store.calendarCheck ? nextConflictCheck(now, store.activities.value) : null;
+    final checks = [
+      if (store.calendarCheck) ?nextConflictCheck(now, store.activities.value),
+      ?nextOverlapCheck(now, store.activities.value),
+    ]..sort();
+    final check = checks.firstOrNull;
     if (check != null) {
       await _arm(_conflictAlarm, check);
     } else {
@@ -187,10 +203,15 @@ class PhoneReminders implements Reminders {
   Future<void> syncActive() async {
     if (!Platform.isAndroid) return _plan();
     final today = LocalDate.fromDateTime(DateTime.now());
+    final overlapping = {
+      for (final group in Schedule.openOverlaps(store.activities.value, DateTime.now())) overlapId(group),
+    };
     for (final shown in await _plugin.getActiveNotifications()) {
       final id = shown.id;
       if (id == null) continue;
-      if (questionActivity(id) case final sport?) {
+      if (isOverlapId(id)) {
+        if (!overlapping.contains(id)) await _plugin.cancel(id: id);
+      } else if (questionActivity(id) case final sport?) {
         final activity = store.activity(sport);
         if (activity == null) {
           await _plugin.cancel(id: id);
@@ -254,21 +275,38 @@ class PhoneReminders implements Reminders {
     );
   }
 
-  /// For each sport whose check time has come, asks whether the user still goes to today's training
-  /// when the calendar has a clashing event.
+  /// Asks which sport the user goes to when two overlap and, for each sport whose check time has
+  /// come, whether they still go when the calendar has a clashing event.
   Future<void> _checkConflicts() async {
     final now = DateTime.now();
     final today = LocalDate.fromDateTime(now);
-    if (!store.calendarCheck) return;
     final last = store.conflictCheckedAt;
     final since = last == null || last.isAfter(now) ? null : last;
-    final events = await deviceCalendarEvents(today);
+    // Not its time yet, or already checked by an earlier alarm.
+    bool waits(DateTime at) => at.isAfter(now) || (since != null && !at.isAfter(since));
+
+    final overlaps = Schedule.openOverlaps(store.activities.value, now);
+    for (final group in overlaps) {
+      if (waits(overlapTime(group, today))) continue;
+      final text = Schedule.overlapQuestion(group, today);
+      await _plugin.show(
+        id: overlapId(group),
+        title: _title,
+        body: text,
+        // Android shows three buttons; the card in the app has them all.
+        notificationDetails:
+            _details(text, _overlapCategory, {for (final a in group.take(3)) '$_pick${a.id}': a.name}),
+        payload: today.toString(),
+      );
+    }
+
+    final events = store.calendarCheck ? await deviceCalendarEvents(today) : const <CalendarEvent>[];
+    // A sport waiting to be chosen between isn't asked about twice.
+    final asked = {for (final group in overlaps) for (final a in group) a.id};
     for (final activity in store.activities.value) {
       final slot = activity.program.slotOn(today);
-      if (activity.archived || slot == null) continue;
-      final at = today.atTime(Schedule.conflictCheckTime(slot));
-      // Not its time yet, or already checked by an earlier alarm.
-      if (at.isAfter(now) || (since != null && !at.isAfter(since))) continue;
+      if (!store.calendarCheck || activity.archived || slot == null || asked.contains(activity.id)) continue;
+      if (waits(today.atTime(Schedule.conflictCheckTime(slot)))) continue;
       // A late alarm is useless once training has started, which this also covers.
       final text = Schedule.conflictToAsk(
           activity.entries, events, now, activity.program, activity.conflictAnsweredOn,
@@ -296,6 +334,7 @@ class PhoneReminders implements Reminders {
     final now = DateTime.now();
     final activities = store.activities.value;
     final planned = [
+      for (final p in _plannedOverlaps(activities, now)) (p, _overlapCategory),
       for (final p in plannedQuestions(activities, now, store.reminderTime)) (p, _questionCategory),
       if (store.calendarCheck)
         for (final p in await _plannedConflicts(activities, now)) (p, _conflictCategory),
@@ -305,13 +344,28 @@ class PhoneReminders implements Reminders {
     }
   }
 
+  List<Planned> _plannedOverlaps(List<Activity> activities, DateTime now) {
+    final planned = <Planned>[];
+    var day = LocalDate.fromDateTime(now);
+    for (var i = 0; i < 14; i++, day = day.plusDays(1)) {
+      for (final group in Schedule.overlaps(activities, day)) {
+        final at = overlapTime(group, day);
+        if (at.isAfter(now)) planned.add(Planned(at, group.first.id, day, Schedule.overlapQuestion(group, day)));
+      }
+    }
+    return planned;
+  }
+
   Future<List<Planned>> _plannedConflicts(List<Activity> activities, DateTime now) async {
     final events = <LocalDate, List<CalendarEvent>>{};
     final planned = <Planned>[];
     for (final activity in activities) {
       if (activity.archived) continue;
       for (final day in plannedCheckDays(activity, now)) {
-        if (day == activity.conflictAnsweredOn) continue;
+        if (day == activity.conflictAnsweredOn ||
+            Schedule.overlaps(activities, day).any((g) => g.any((a) => a.id == activity.id))) {
+          continue;
+        }
         final slot = activity.program.slotOn(day)!;
         final conflicts = Schedule.conflicts(events[day] ??= await deviceCalendarEvents(day), day, slot);
         if (conflicts.isEmpty) continue;

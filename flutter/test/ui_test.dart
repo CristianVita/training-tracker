@@ -324,6 +324,40 @@ void main() {
     Entry? judoOn(int day) => store.activity(judo)!.entryOn(LocalDate(2026, 11, day));
     Finder onDay(int day) => find.byKey(ValueKey(LocalDate(2026, 11, day)));
 
+    const clash = 'Azi Tenis (19:30) și Aikido (20:00) se suprapun. La care mergi?';
+    Future<int> addTennis() => store.addActivity(
+        'Tenis', LocalDate(2026, 11, 2), {DateTime.wednesday: const Slot(LocalTime(19, 30), LocalTime(20, 30))});
+
+    testWidgets('that overlap ask which one, and the other is an absence', (tester) async {
+      final tennis = await addTennis();
+      await start(tester, DateTime(2026, 11, 4, 12));
+      expect(find.text(clash), findsOneWidget);
+
+      await tap(tester, find.widgetWithText(FilledButton, 'Aikido'));
+      expect(find.text(clash), findsNothing);
+      expect(entry(4), isNull);
+      expect(store.activity(tennis)!.entryOn(LocalDate(2026, 11, 4))?.status, Status.absent);
+    });
+
+    testWidgets('that overlap leave the other alone when one is cancelled', (tester) async {
+      final tennis = await addTennis();
+      await start(tester, DateTime(2026, 11, 4, 12));
+      await tap(tester, find.text('Tenis nu se ține'));
+      expect(find.text(clash), findsNothing);
+      expect(entry(4), isNull);
+      expect(store.activity(tennis)!.entryOn(LocalDate(2026, 11, 4))?.status, Status.notHeld);
+    });
+
+    testWidgets('that would overlap are pointed out in the program, without blocking', (tester) async {
+      await addTennis();
+      await start(tester, DateTime(2026, 11, 2, 9));
+      await tap(tester, find.text('Setări'));
+      await tester.ensureVisible(find.text('Schimbă programul').first);
+      await tap(tester, find.text('Schimbă programul').first);
+      expect(find.text('Miercuri se suprapune cu Tenis (19:30–20:30).'), findsOneWidget);
+      expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Salvează')).onPressed, isNotNull);
+    });
+
     testWidgets('are asked about separately, each by name and after its own hour', (tester) async {
       await start(tester, DateTime(2026, 11, 2, 9));
       expect(find.text('Ai fost azi la Judo?'), findsOneWidget);

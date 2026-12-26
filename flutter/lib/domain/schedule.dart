@@ -162,6 +162,42 @@ abstract final class Schedule {
   static bool checksCalendar(List<Entry> entries, LocalDate day, Program program) =>
       program.isTrainingDay(day) && !entries.any((e) => e.date == day);
 
+  /// The sports whose trainings on [day] overlap, one list per tangle, each earliest first. A day
+  /// that already has a record (answered, vacation, event) is not part of it.
+  static List<List<Activity>> overlaps(List<Activity> activities, LocalDate day) {
+    Slot slot(Activity a) => a.program.slotOn(day)!;
+    final training = [
+      for (final a in activities)
+        if (!a.archived && checksCalendar(a.entries, day, a.program)) a,
+    ]..sort((a, b) => slot(a).start.compareTo(slot(b).start));
+    final groups = <List<Activity>>[];
+    LocalTime? end;
+    for (final a in training) {
+      // Sorted by start, so it belongs to the last tangle only if it begins before that one ends.
+      if (end != null && slot(a).start.isBefore(end)) {
+        groups.last.add(a);
+        if (end.isBefore(slot(a).end)) end = slot(a).end;
+      } else {
+        groups.add([a]);
+        end = slot(a).end;
+      }
+    }
+    return groups.where((g) => g.length > 1).toList();
+  }
+
+  /// The overlaps of today that can still be chosen between: none of them has started.
+  static List<List<Activity>> openOverlaps(List<Activity> activities, DateTime now) {
+    final today = LocalDate.fromDateTime(now);
+    final time = LocalTime.fromDateTime(now);
+    return overlaps(activities, today).where((g) => time.isBefore(g.first.program.slotOn(today)!.start)).toList();
+  }
+
+  static String overlapQuestion(List<Activity> group, LocalDate day) {
+    final names = [for (final a in group) '${a.name} (${a.program.slotOn(day)!.start})'];
+    final list = '${names.sublist(0, names.length - 1).join(', ')} și ${names.last}';
+    return 'Azi $list se suprapun. La care mergi?';
+  }
+
   /// Events that overlap [day]'s training, earliest first.
   static List<CalendarEvent> conflicts(List<CalendarEvent> events, LocalDate day, Slot slot) {
     final start = day.atTime(slot.start);
