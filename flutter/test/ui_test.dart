@@ -445,6 +445,8 @@ void main() {
       await tap(tester, find.text('Reia activitatea'));
       expect(find.text('Reia „Judo”'), findsOneWidget);
       await tap(tester, find.text('Salvează'));
+      // Resumed the day it was archived: nothing was missed, so nothing is said.
+      expect(find.textContaining('Bine ai revenit'), findsNothing);
       expect(store.activity(judo)!.archived, isFalse);
       expect(store.activity(judo)!.program.slotOn(LocalDate(2026, 11, 9)), morning);
 
@@ -456,6 +458,18 @@ void main() {
       // The last one can't be deleted.
       await tap(tester, find.byTooltip('Opțiuni pentru Aikido'));
       expect(find.text('Șterge'), findsNothing);
+    });
+
+    testWidgets('one that is resumed after a while says what was missed', (tester) async {
+      await tester.runAsync(() => store.archive(judo, LocalDate(2026, 11, 4)));
+      await start(tester, DateTime(2026, 11, 18, 10));
+      await tap(tester, find.text('Setări'));
+      await tester.ensureVisible(find.text('Reia activitatea'));
+      await tap(tester, find.text('Reia activitatea'));
+      await tap(tester, find.text('Salvează'));
+      expect(find.text('Bine ai revenit! De atunci au fost ~3 antrenamente.'), findsOneWidget);
+      await tap(tester, find.text('OK'));
+      expect(find.textContaining('Bine ai revenit'), findsNothing);
     });
   });
 

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../data/store.dart';
 import '../domain/schedule.dart';
+import '../domain/welcome.dart';
 
 Future<void> showDayDialog(BuildContext context, Store store, LocalDate date) =>
     showDialog(context: context, builder: (_) => DayDialog(store: store, date: date));
@@ -371,12 +372,15 @@ class _ProgramDialogState extends State<ProgramDialog> {
       ];
 
   void _save() {
-    Navigator.pop(context);
+    final navigator = Navigator.of(context);
+    navigator.pop();
     final activity = _activity;
     if (activity == null) {
       widget.store.addActivity(_name.text.trim(), _from, _days);
     } else if (activity.archived) {
+      final welcome = welcomeBack(activity, _from);
       widget.store.resume(activity.id, _from, _days);
+      if (welcome != null) _greet(navigator.context, welcome);
     } else {
       widget.store.setProgram(activity.id, activity.program.withPeriod(_from, _days));
     }
@@ -487,6 +491,14 @@ class _ProgramDialogState extends State<ProgramDialog> {
     );
   }
 }
+
+Future<void> _greet(BuildContext context, String message) => showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Text(message),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+      ),
+    );
 
 class RenameDialog extends StatefulWidget {
   final Store store;
