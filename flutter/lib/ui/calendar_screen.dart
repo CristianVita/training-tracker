@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/store.dart';
+import '../domain/pauses.dart';
 import '../domain/schedule.dart';
 import 'dialogs.dart';
 import 'theme.dart';
@@ -85,6 +86,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ],
           ),
           _monthGrid(shown, pending, today),
+          for (final a in shown)
+            for (final label in pauseLabels(a, _shown, today))
+              Text(activities.length > 1 ? '${a.name} · $label' : label, style: text.bodySmall),
           if (shown.length > 1)
             Text(
               'Într-o zi cu mai multe sporturi, pătratul e împărțit în benzi, de la stânga la dreapta: '
@@ -190,6 +194,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 ),
               ),
             ),
+        // Apart from the months, so it can't be read as part of the percentages.
+        for (final row in yearPauses(activity, year, today))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(row, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          ),
       ],
     );
   }

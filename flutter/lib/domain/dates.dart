@@ -130,6 +130,9 @@ String _capitalize(String s) => s[0].toUpperCase() + s.substring(1);
 /// "vineri, 6 noiembrie".
 String formatDay(LocalDate date) => '${_weekdays[date.weekday - 1]}, ${date.day} ${_months[date.month - 1]}';
 
+/// "6 noiembrie 2026".
+String formatDate(LocalDate date) => '${date.day} ${_months[date.month - 1]} ${date.year}';
+
 /// "Noiembrie 2026".
 String formatMonth(LocalDate date) => '${formatMonthName(date)} ${date.year}';
 
