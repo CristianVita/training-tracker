@@ -1,0 +1,41 @@
+name: iOS IPA
+
+# Builds an unsigned IPA of the Flutter app, to be installed with SideStore or AltStore,
+# which sign it with the tester's own free Apple ID.
+on:
+  push:
+    branches: [flutter]
+    paths:
+      - flutter/**
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build ios --release --no-codesign
+      - name: Package the IPA
+        run: |
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry antrenamente-aikido.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: antrenamente-aikido-ios
+          path: flutter/antrenamente-aikido.ipa
+          if-no-files-found: error

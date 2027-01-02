@@ -1,10 +1,10 @@
-# Privacy Policy — Antrenamente Aikido
+# Privacy Policy — Antrenamente
 
-*Last updated: 1 December 2026*
+*Last updated: 2 January 2027*
 
-Antrenamente Aikido does not collect, store on any server, or share any personal data.
+Antrenamente does not collect, store on any server, or share any personal data.
 
-- **Data stays on your phone.** Your attendance answers, stages, exams, vacations and settings are kept only in a local database on your device.
+- **Data stays on your phone.** Your attendance answers, events, sports, vacations and settings are kept only in a local database on your device.
 - **No accounts, no analytics, no ads.** The app has no server, no sign-in, no tracking and no third-party SDKs.
 - **No internet use of its own.** The app doesn't send anything anywhere.
 - **Backups are your choice.** If you create a backup, the app writes a file to the location you pick through Android's file picker (for example, Google Drive). That file is then handled by the storage provider you chose, under its own privacy policy. The app never reads it back unless you choose to restore from it.
@@ -16,13 +16,13 @@ Questions: open an issue at https://github.com/CristianVita/training-tracker/iss
 
 ---
 
-# Politică de confidențialitate — Antrenamente Aikido
+# Politică de confidențialitate — Antrenamente
 
-*Ultima actualizare: 1 decembrie 2026*
+*Ultima actualizare: 2 ianuarie 2027*
 
-Antrenamente Aikido nu colectează, nu trimite pe niciun server și nu împarte cu nimeni date personale.
+Antrenamente nu colectează, nu trimite pe niciun server și nu împarte cu nimeni date personale.
 
-- **Datele rămân pe telefon.** Răspunsurile despre prezență, stagiile, examenele, vacanțele și setările stau doar într-o bază de date locală, pe dispozitivul tău.
+- **Datele rămân pe telefon.** Răspunsurile despre prezență, evenimentele, sporturile, vacanțele și setările stau doar într-o bază de date locală, pe dispozitivul tău.
 - **Fără conturi, fără statistici de utilizare, fără reclame.** Aplicația nu are server, autentificare, urmărire sau biblioteci de la terți.
 - **Nu folosește internetul.** Aplicația nu trimite nimic nicăieri.
 - **Copiile de siguranță sunt alegerea ta.** Dacă faci o copie, aplicația scrie un fișier în locul ales de tine prin selectorul de fișiere Android (de exemplu Google Drive). Fișierul e apoi gestionat de serviciul ales, după propria lui politică de confidențialitate. Aplicația îl citește doar dacă alegi să restaurezi din el.

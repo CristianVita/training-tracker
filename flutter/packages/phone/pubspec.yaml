@@ -1,0 +1,21 @@
+name: phone
+description: "What the app needs from the phone and no package does: its calendars and a backup file."
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.aikido.phone
+        pluginClass: PhonePlugin
+      ios:
+        pluginClass: PhonePlugin

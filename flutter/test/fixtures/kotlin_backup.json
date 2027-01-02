@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "trackingStart": "2026-11-03",
+  "entries": [
+    {
+      "date": "2026-11-04",
+      "kind": "TRAINING",
+      "status": "PRESENT",
+      "title": null
+    },
+    {
+      "date": "2026-11-06",
+      "kind": "TRAINING",
+      "status": "NOT_HELD",
+      "title": null
+    },
+    {
+      "date": "2026-11-07",
+      "kind": "STAGE",
+      "status": null,
+      "title": "Stagiu „Dorin” Marchis 1\/2"
+    },
+    {
+      "date": "2026-11-09",
+      "kind": "EXAM",
+      "status": "ABSENT",
+      "title": "Examen"
+    },
+    {
+      "date": "2026-11-11",
+      "kind": "VACATION",
+      "status": "NOT_HELD",
+      "title": "Vacanță"
+    }
+  ]
+}
