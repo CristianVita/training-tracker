@@ -6,7 +6,7 @@ An app that keeps track of your training attendance, instead of a manually fille
 
 The idea behind it, whatever the sport: **remind you proactively and keep a calendar log**, so staying organized takes less effort.
 
-The app is in Romanian (it is called **Antrenamente** on the phone). Built with the help of AI (Claude), from the author's requirements.
+The app is in Romanian (it is called **Tracker antrenamente** on the phone). Built with the help of AI (Claude), from the author's requirements.
 
 | | Android | iPhone |
 |---|---|---|

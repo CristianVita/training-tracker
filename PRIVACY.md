@@ -1,8 +1,8 @@
-# Privacy Policy — Antrenamente
+# Privacy Policy — Tracker antrenamente
 
 *Last updated: 2 January 2027*
 
-Antrenamente does not collect, store on any server, or share any personal data.
+Tracker antrenamente does not collect, store on any server, or share any personal data.
 
 - **Data stays on your phone.** Your attendance answers, events, sports, vacations and settings are kept only in a local database on your device.
 - **No accounts, no analytics, no ads.** The app has no server, no sign-in, no tracking and no third-party SDKs.
@@ -16,11 +16,11 @@ Questions: open an issue at https://github.com/CristianVita/training-tracker/iss
 
 ---
 
-# Politică de confidențialitate — Antrenamente
+# Politică de confidențialitate — Tracker antrenamente
 
 *Ultima actualizare: 2 ianuarie 2027*
 
-Antrenamente nu colectează, nu trimite pe niciun server și nu împarte cu nimeni date personale.
+Tracker antrenamente nu colectează, nu trimite pe niciun server și nu împarte cu nimeni date personale.
 
 - **Datele rămân pe telefon.** Răspunsurile despre prezență, evenimentele, sporturile, vacanțele și setările stau doar într-o bază de date locală, pe dispozitivul tău.
 - **Fără conturi, fără statistici de utilizare, fără reclame.** Aplicația nu are server, autentificare, urmărire sau biblioteci de la terți.

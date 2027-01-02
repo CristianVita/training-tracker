@@ -1,4 +1,4 @@
-# Jurnal de antrenamente
+# Tracker antrenamente
 
 *[English](README.md) · Română*
 
@@ -6,7 +6,7 @@ Aplicație care ține evidența prezenței la antrenamente, în loc de un tabel 
 
 Ideea din spate, indiferent de sport: **să-ți amintească ea, proactiv, și să țină evidența în calendar**, ca să te organizezi mai ușor.
 
-Pe telefon se numește **Antrenamente**. Scrisă cu ajutorul AI (Claude), pornind de la cerințele autorului.
+Pe telefon se numește **Tracker antrenamente**. Scrisă cu ajutorul AI (Claude), pornind de la cerințele autorului.
 
 | | Android | iPhone |
 |---|---|---|
