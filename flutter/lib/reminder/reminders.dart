@@ -48,7 +48,7 @@ const _refreshAlarm = 1;
 const _questionAlarm = 3;
 const _conflictAlarm = 2;
 
-const _title = 'Antrenamente';
+const _title = 'Tracker antrenamente';
 const _questionCategory = 'question';
 const _conflictCategory = 'conflict';
 

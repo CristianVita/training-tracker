@@ -74,7 +74,7 @@ class HomeScreen extends StatelessWidget {
       // The bottom space keeps the last rows clear of the add button.
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
-        Text('Antrenamente', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text('Tracker antrenamente', style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 16),
         if (store.backupStatus.value.failed) ...[
           const Text('Copia automată nu s-a salvat. Verifică în Setări.', style: TextStyle(color: absentColor)),
